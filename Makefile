@@ -4,7 +4,7 @@ COMMON_SOURCE = mine.c src/inventory.c src/crafting.c src/entities.c src/world.c
 UNIX_LIBS = -lGLEW -lGL -lGLU -lglut -lm
 WINDOWS_LIBS = -lglew32 -lfreeglut -lopengl32 -lglu32 -lwinmm
 
-.PHONY: all clean demos syntax test test-worldgen test-inventory test-crafting
+.PHONY: all clean demos syntax test test-worldgen test-inventory test-crafting test-combat test-camera test-horse
 
 all: mine
 
@@ -40,8 +40,23 @@ test-crafting:
 	$(CC) tests/crafting_test.c src/crafting.c -o tests/crafting_test
 	./tests/crafting_test
 
-test: test-worldgen test-inventory test-crafting
+test-combat:
+	$(CC) -Dmain=game_main -c mine.c -o tests/mine_test.o
+	$(CC) tests/combat_progress_test.c tests/mine_test.o src/inventory.c src/crafting.c src/world.c src/chunks.c src/worldgen.c src/save.c src/effects.c src/audio.c src/player.c -o tests/combat_progress_test $(UNIX_LIBS)
+	./tests/combat_progress_test
+
+test-camera:
+	$(CC) tests/camera_collision_test.c src/inventory.c src/crafting.c src/entities.c src/world.c src/chunks.c src/worldgen.c src/save.c src/effects.c src/audio.c src/player.c -o tests/camera_collision_test $(UNIX_LIBS)
+	./tests/camera_collision_test
+
+test-horse:
+	$(CC) -Dmain=game_main -c mine.c -o tests/horse_mine_test.o
+	$(CC) tests/horse_dismount_test.c tests/horse_mine_test.o src/inventory.c src/crafting.c src/world.c src/chunks.c src/worldgen.c src/save.c src/effects.c src/audio.c src/player.c -o tests/horse_dismount_test $(UNIX_LIBS)
+	./tests/horse_dismount_test
+
+test: test-worldgen test-inventory test-crafting test-combat test-camera test-horse
 
 clean:
+	$(RM) tests/mine_test.o tests/horse_mine_test.o tests/combat_progress_test tests/camera_collision_test tests/horse_dismount_test
 	$(RM) mine mine.exe
 	$(RM) demonstracao/mine-matriz demonstracao/mine-barra demonstracao/mine-mouse demonstracao/mine-pausa

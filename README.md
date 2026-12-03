@@ -6,6 +6,40 @@ Um cenário no estilo Minecraft feito em C com OpenGL no pipeline fixo, como mat
 
 O núcleo executável continua em [`mine.c`](mine.c), comentado para ser lido do começo ao fim, e os tipos compartilhados começaram a ser extraídos para [`include/game_types.h`](include/game_types.h). Essa migração incremental preserva o ponto de entrada enquanto prepara a separação dos sistemas em módulos.
 
+## Atendimento aos requisitos do professor
+
+A comparação toma a branch `main` como versão da aula. As miniaturas do atlas mostram os recursos atuais; a imagem do mundo é uma captura da demonstração anterior e ilustra o cenário geral, não substituindo a validação visual dos novos recursos.
+
+| Requisito | Miniatura | Implementação e funções principais |
+|---|---|---|
+| Seis blocos, incluindo um transparente | <img src="midia/requisitos/atlas.png" width="72" alt="Atlas"> | Minérios de carvão e ferro, cristal, tronco e folhas de cerejeira e vidro azul possuem células próprias. Vidro azul usa mistura alfa. `carregaAtlas`, `celulaDaFace`, `passadaDoBloco`, `desenhaTransparentes`. |
+| Luz pontual | <img src="midia/requisitos/mundo.png" width="90" alt="Cenário"> | Tochas e cristais iluminam por distância. `reconstroiLuzes`, `adicionaLuz`, `corDaFace`. |
+| Dois inimigos novos | <img src="midia/requisitos/mundo.png" width="90" alt="Cenário de combate"> | Slime salta; esqueleto usa arco e dispara flechas. `tentaSpawnarZumbi`, `atualizaEntidades`, `disparaFlecha`, `atualizaFlechas`, `desenhaEntidades`. |
+| Bioma procedural | <img src="midia/requisitos/mundo.png" width="90" alt="Mundo procedural"> | Bosque de cerejeiras com árvores, blocos e flores. `biomaProcedural`, `construirMundo`, `cerejeiraEm`. |
+| Três plantas cruzadas | <img src="midia/requisitos/atlas.png" width="72" alt="Texturas de flores no atlas"> | Flores vermelha, roxa e amarela em dois planos, distribuídas por seed. `constroiListaChunk`, `coordenadasDaCelula`. |
+| Vida e morte | <img src="assets/ui/coracao_cheio.png" width="40" alt="Coração"> | Dano por contato, flecha e queda; tela de morte com botões Renascer e Sair, também acessíveis por Tab e Enter. `atualiza`, `desenhaCoracoesVida`, `desenhaInterface`, `reapareceJogador`. |
+| Duas ferramentas | <img src="assets/ui/picareta.png" width="40" alt="Picareta"> <img src="assets/ui/espada.png" width="40" alt="Espada"> | Picareta extrai minérios; espada aumenta dano; ambas aparecem na mão. `interageComBloco`, `atacaInimigo`, `desenhaFerramentaNaMao`. |
+| Objetivo e vitória | <img src="assets/ui/espada.png" width="40" alt="Espada"> | Derrote três inimigos de cada tipo. A HUD mostra ícones e contadores no canto superior direito; Enter continua após a vitória. `atacaInimigo`, `objetivoConcluido`, `desenhaInterface`. |
+| Novo shader | <img src="midia/requisitos/mundo.png" width="90" alt="Céu e água"> | O céu procedural é novo em relação à aula; a água recebeu brilho e reflexão aproximada. `inicializaShaderCeu`, `inicializaShaderAgua`, `desenhaCeuShader`. |
+| Partículas e sons | <img src="midia/requisitos/mundo.png" width="90" alt="Cenário"> | Partículas de quebra, chuva/neve e impacto de flecha. Sons incluem passos, dano, vidro, água, zumbi, disparo e impacto. `emiteParticulasBloco`, `desenhaEfeitos`, funções `audio*`. |
+
+## Funcionalidades adicionais
+
+| Recurso | Miniatura | Síntese e funções principais |
+|---|---|---|
+| Mapa do mundo | <img src="midia/requisitos/mundo.png" width="90" alt="Mundo do jogo"> | Mostra superfície e posições; zoom e deslocamento com mouse. `abreMapa`, `geraSuperficieMapa`, `desenhaMapa`. |
+| Animais e montaria | <img src="midia/requisitos/mundo.png" width="90" alt="Mundo do jogo"> | Porco, cachorro e cavalo montável. `atualizaAnimais`, `desenhaAnimais`, `alternaMontaria`. |
+| Inventário e crafting | <img src="assets/ui/picareta.png" width="40" alt="Picareta"> | Pilhas, durabilidade e receitas. `adicionaAoInventario`, `atualizaReceita`, `desenhaCrafting`. |
+| Fome e alimentação | <img src="assets/ui/fome_cheia.png" width="40" alt="Fome"> | Fome, saturação, maçãs e regeneração. `consomeAlimento`, `atualiza`, `desenhaIconesFome`. |
+| Saves e geração | <img src="midia/requisitos/mundo.png" width="90" alt="Mundo procedural"> | Salvamento, carregamento e seed configurável. `salvaJogo`, `carregaJogo`, `defineSementeMundo`, `alturaProcedural`. |
+| Clima e ciclo do dia | <img src="midia/requisitos/mundo.png" width="90" alt="Cenário"> | Chuva/neve e céu animado. `alternaChuva`, `desenhaEfeitos`, `desenhaCeuShader`. |
+
+O jogo inicia com oito unidades de vidro azul; selecione-o pela roda da hotbar.
+
+A iluminação e o céu atuais substituem as demonstrações antigas; os atalhos `I`, `O` e `X` da `main` não estão disponíveis nesta versão.
+
+A versão de save é 8. Saves v5, v6 e v7 continuam aceitos; o progresso começa em zero ao carregar uma versão anterior e o arquivo antigo recebe backup antes da migração.
+
 ## Estado atual do projeto
 
 O código-fonte abaixo deve ser recompilado em `mine.exe` após alterações. O jogo inicia às 6h, no
@@ -34,6 +68,8 @@ intervalo das 18h às 6h.
 - Porco e cavalo caminham pelo cenário; o cachorro segue Steve. Perto do
   cavalo, `M` monta ou desmonta, e os controles de movimento e salto conduzem
   a montaria; `Espaço` permite saltar sobre blocos de um bloco de altura.
+  Ao desmontar, Steve procura um apoio livre ao lado; se não houver espaço,
+  ele sai sobre a montaria e fica sujeito à gravidade.
   A entrada na água a cavalo também reproduz o som de respingo. Em mundos
   novos o cavalo surge em (91.76, 4.01, 6.70), se o
   ponto estiver livre e apoiado; em outras seeds busca um local seguro próximo.
@@ -45,7 +81,7 @@ intervalo das 18h às 6h.
   ventos. A superfície é projetada a partir das faces superiores e texturas
   reais dos blocos, incluindo transparências; a resolução normal é de
   2048 × 2048 pixels (16 pixels por bloco), com alternativa em resolução
-  menor caso não haja suporte ou memória. A imagem é refeita ao abrir o mapa.
+  menor caso não haja suporte ou memória. A imagem é reutilizada e refeita quando o mundo muda.
   Cavernas e interiores cobertos não são exibidos nessa vista da superfície.
   Pressione `Tab` para liberar o cursor e clique no ícone junto à
   hotbar; `Tab`, `Esc` ou o botão `X` fecha o mapa. Use a roda do mouse sobre
@@ -71,10 +107,10 @@ intervalo das 18h às 6h.
   independentes, inclusive quando o caminho do projeto é longo, e podem tocar
   junto com a música.
 
-Limitação conhecida: a câmera em terceira pessoa ainda não verifica colisão
-com o terreno. Perto de paredes ou sob blocos, ela pode entrar no cenário e
-mostrar faces internas ou vazios; mover Steve ou girar a câmera pode contornar
-o problema temporariamente.
+A câmera em terceira pessoa se aproxima automaticamente do personagem ao
+encontrar blocos e retorna suavemente à distância normal quando o caminho
+fica livre. Em espaços muito apertados, a visão usa a direção do olhar para
+evitar que a câmera fique dentro do personagem.
 
 ### Compilação atual no Windows
 
@@ -87,8 +123,7 @@ $files=@('mine.c','src/inventory.c','src/crafting.c','src/entities.c','src/world
 ```
 
 O `-lwinmm` é necessário para a reprodução WAV pelo Windows MCI/PlaySound.
-O jogo deve ser executado a partir da pasta do projeto para encontrar o atlas
-e os arquivos de áudio.
+O jogo deve ser executado a partir da pasta do projeto para encontrar o atlas; os arquivos de áudio são procurados junto ao executável.
 
 ### Organização atual
 
@@ -148,12 +183,12 @@ As funções centrais têm um comentário antes delas explicando o que fazem e p
 - Movimentação de pilhas no inventário por clique esquerdo e unitária por clique direito.
 - Tela de crafting 2 × 2 com receitas de vidro, tochas e picareta (2 areias = 1 vidro; 1 tronco + 1 folha = 4 tochas; 2 pedras + 1 tronco = 1 picareta).
 - Para fabricar a picareta: abra `E`, entre em `C`, clique duas vezes em uma pilha de pedra e uma vez em um tronco; clique no resultado da picareta e selecione-a pela roda do mouse.
-- Barra de vida e dano de queda acima de três blocos, com reaparecimento.
+- Barra de vida e dano de queda acima de três blocos, com tela de morte e botões de renascimento e saída.
 - Sistema de fome e saturação: o consumo aumenta ao andar/correr, a saturação é consumida primeiro, a fome causa dano quando chega a zero, pode ser recuperada com maçãs e permite regeneração gradual com fome alta.
 - A corrida é bloqueada quando a fome está em nível crítico.
 - Maçãs na hotbar: selecione o item e pressione `F` para comer.
 - Folhas quebradas podem soltar maçãs, criando uma fonte renovável de alimento.
-- Inimigos hostis: zumbi e slime, com perseguição, spawn noturno, desaparecimento
+- Inimigos hostis: zumbi, slime saltador e esqueleto arqueiro, com spawn noturno, desaparecimento
   ao amanhecer, animação simples, dano por proximidade, invulnerabilidade curta,
   barra de vida e drops. Os braços dos zumbis ficam à frente do corpo e balançam
   alternadamente durante a caminhada. Zumbis naturais comuns pegam fogo durante
@@ -178,12 +213,12 @@ As funções centrais têm um comentário antes delas explicando o que fazem e p
 - Tochas emissoras no cenário e colocáveis pelo jogador, com iluminação artificial por distância reconstruída após cada alteração.
 - Um menu principal com os botões Jogar e Sair.
 - Um menu de pausa (ESC) com os botões Continuar, Instruções e Sair.
-- Uma mira fixa no centro, barra de 13 itens com miniaturas tridimensionais dos blocos, quantidades e item selecionado; o HUD exibe FPS, seed, bioma, horário e posição.
+- Uma mira fixa no centro, barra de 18 itens com miniaturas tridimensionais dos blocos, quantidades e item selecionado; o HUD exibe FPS, seed, bioma, horário e posição.
 - A mira usa travessia DDA 3D, visitando apenas as células realmente atravessadas pelo raio.
-- Informações de FPS e posição do personagem no canto superior, sem alterar o título da janela.
+- Um painel no canto superior esquerdo mostra FPS, seed, bioma, horário em horas e minutos, posição e saturação; os objetivos ficam em um painel separado à direita.
 - Uma tela de instruções acessível pelo menu de pausa, com retorno por ESC, Enter ou Espaço.
 
-Os blocos e membros dos personagens são construídos a partir de cubos. O terreno usa um atlas pixelado; a água e o vidro são semitransparentes, as folhas e a vegetação usam recorte de alfa e o céu usa shader. As texturas das cerejeiras são derivadas do atlas em memória.
+Os blocos e membros dos personagens são construídos a partir de cubos. O terreno usa um atlas pixelado; a água e o vidro são semitransparentes, as folhas e a vegetação usam recorte de alfa e o céu usa shader. As texturas de cerejeira estão em células próprias do atlas.
 
 ## Conteúdos por aula
 
@@ -195,7 +230,7 @@ Os blocos e membros dos personagens são construídos a partir de cubos. O terre
 | 4 | Perspectiva, correção de proporção, câmera com `gluLookAt`, navegação pelo teclado | `aplicaProjecao`, `redimensiona`, `posicionaCamera` |
 | 5 | Teclado por estado e tempo de quadro; mouse com yaw e pitch e captura do cursor; matriz do mundo e colisão por caixa alinhada aos eixos; primeira e terceira pessoa; zoom pela roda | `teclado`, `tecladoSolto`, `atualiza`, `mundo`, `posicaoLivre`, `moveJogador`, `direcaoDoOlhar`, `movimentoMouse`, `posicionaCamera`, `desenhaJogador`, `rodaMouse` |
 | Texturas e transparência | Atlas lido de um PPM e enviado com `glTexImage2D`; células por face e `glTexCoord2f`; filtro `GL_NEAREST` (visual pixelado) e `GL_MODULATE`; alfa por cor-chave; recorte com `GL_ALPHA_TEST` nas folhas; mistura com `GL_BLEND` e `glDepthMask` no vidro e na água, em três passadas, com os semitransparentes ordenados; faces ocultas por vizinho opaco | `lerPPM`, `converteRGBA`, `carregaAtlas`, `celulaDaFace`, `coordenadasDaCelula`, `desenhaBloco`, `faceVisivel`, `facesVisiveis`, `desenhaOpacos`, `listaTransparentes`, `desenhaTransparentes`, `casinhaEm` |
-| Interface e estados | Passada 2D com as duas matrizes salvas; projeção em pixels; menu principal, jogo, pausa e instruções; cursor visível nos menus e capturado no jogo; botões com hover e clique; mira, barra de 13 itens com miniaturas 3D, quantidades, seleção numérica/roda, FPS e posição | `iniciaInterface`, `terminaInterface`, `desenhaInterface`, `desenhaInstrucoes`, `movimentoInterface`, `cliqueMouse`, `estadoJogo`, `botaoSelecionado` |
+| Interface e estados | Passada 2D com as duas matrizes salvas; projeção em pixels; menu principal, jogo, pausa e instruções; cursor visível nos menus e capturado no jogo; botões com hover e clique; mira, barra de 18 itens com miniaturas 3D, quantidades, seleção numérica/roda, FPS e posição | `iniciaInterface`, `terminaInterface`, `desenhaInterface`, `desenhaInstrucoes`, `movimentoInterface`, `cliqueMouse`, `estadoJogo`, `botaoSelecionado` |
 
 ## Dependências
 
@@ -290,7 +325,7 @@ versão correta, compile sem nenhuma das quatro macros.
 
 ## Atlas de texturas
 
-As faces texturizadas dos blocos usam `atlas.ppm`: 64 × 64 pixels divididos em células de 16 × 16, quatro por linha. As células de cerejeira são produzidas em memória a partir das texturas existentes; a vegetação baixa tem uma textura própria gerada pelo programa.
+As faces usam `atlas.ppm` de 128 × 128 pixels, com células de 16 × 16 em oito colunas. Blocos novos e flores usam células próprias; o recorte de alfa usa magenta como cor-chave.
 
 Para mudar uma textura, edite a imagem num editor qualquer (por exemplo, salvando como PNG) e converta de volta para PPM binário com o ImageMagick:
 
@@ -300,16 +335,20 @@ magick atlas.png atlas.ppm
 
 O leitor do jogo não aceita linhas de comentário (`#`) no cabeçalho do PPM. Alguns editores, como o GIMP, gravam uma; por isso a conversão final pelo ImageMagick.
 
-| Célula | Aparência | | Célula | Aparência |
-|---|---|---|---|---|
-| 0 | grama, topo | | 6 | folha (vazados em magenta) |
-| 1 | grama, lateral | | 7 | vidro |
-| 2 | terra | | 8 | água |
-| 3 | pedra | | 9 | areia |
-| 4 | anéis da madeira | | 10 | neve |
-| 5 | casca | | 12 e 13 | folhas e casca de cerejeira, geradas em memória |
+| Célula | Aparência | Célula | Aparência |
+|---|---|---|---|
+| 0–3 | grama, terra e pedra | 8–11 | madeira, folhas e vidro |
+| 16–18 | água, areia e neve | 32–33 | folhas e casca de cerejeira |
+| 34–35 | minérios de carvão e ferro | 36–38 | cristal, vidro azul e tocha |
+| 40–42 | flores vermelha, roxa e amarela | | |
 
-O formato PPM (`P6`) não tem canal alfa. Na leitura, o jogo transforma o magenta (255, 0, 255) em transparente e dá opacidade parcial às células de vidro (0,4) e de água (0,6).
+O formato PPM (`P6`) não tem canal alfa. Na leitura, o jogo transforma o magenta (255, 0, 255) em transparente e dá opacidade parcial às células de vidro e vidro azul (0,4) e de água (0,6).
+
+## Memória e desempenho
+
+O mundo e seu cache de faces usam cerca de 768 KiB combinados. O atlas RGBA atual ocupa cerca de 64 KiB sem mipmaps; o mapa detalhado usa 12 MiB RGB, além do buffer temporário durante a geração. A imagem do mapa é reutilizada até o terreno mudar. No Windows, a música noturna é lida em blocos em vez de carregar todo o WAV na RAM.
+
+Em uma verificação inicial de cinco segundos no menu, na mesma máquina com Intel UHD Graphics 620, o conjunto de trabalho foi aproximadamente 132,2 MiB antes e 89,5 MiB depois. É uma amostra pontual do processo, não uma medição de FPS, de VRAM ou de uso durante uma partida.
 
 ## Controles
 
@@ -402,7 +441,7 @@ A matriz é o que permite a colisão: a célula que contém um ponto `(px, py, p
 - **Mais ou menos neve**: altere `NIVEL_NEVE`.
 - **Outra árvore**: acrescente `arvoreEm(x, z);` em `construirMundo`, num quadrado de grama.
 - **Nuvens**: ajuste os parâmetros procedurais no shader do céu em `inicializaShaderCeu`.
-- **Um tipo de bloco novo**: crie um `#define` (por exemplo, `#define MADEIRA 20`; de 10 a 16 são as cores do personagem e 17 é o vidro), desenhe a célula no `atlas.ppm` (há 5 livres) e acrescente o `case` em `celulaDaFace`. Para cor sólida, sem textura, o `case` vai em `corDaFace`.
+- **Um tipo de bloco novo**: crie um `#define` (por exemplo, `#define MADEIRA 20`; de 10 a 16 são as cores do personagem e 17 é o vidro), desenhe a célula no `atlas.ppm` (use uma célula livre) e acrescente o `case` em `celulaDaFace`. Para cor sólida, sem textura, o `case` vai em `corDaFace`.
 - **Quebrar um bloco**: `colocaBloco(VAZIO, x, y, z)` depois de `construirMundo`; o desenho e a colisão passam a ver o buraco.
 
 

@@ -58,7 +58,8 @@ static void encerraEfeitosAudio(void)
 static HWAVEOUT musicaSaida = NULL;
 static WAVEHDR musicaBuffers[MUSICA_NUM_BUFFERS];
 static short musicaAmostras[MUSICA_NUM_BUFFERS][MUSICA_BUFFER_BYTES / 2];
-static unsigned char *musicaDados = NULL;
+static HMMIO musicaArquivo = NULL;
+static LONG musicaInicioDados = 0;
 static DWORD musicaTamanho = 0;
 static int musicaBuffersPreparados = 0;
 static HANDLE musicaThreadHandle = NULL;
@@ -81,14 +82,20 @@ static DWORD WINAPI processaMusicaNoite(LPVOID parametro)
                 WAVEHDR *buffer = &musicaBuffers[i];
                 if (!enfileirado[i] || (buffer->dwFlags & WHDR_DONE)) {
                     LONG ganho = InterlockedCompareExchange(&musicaGanho, 0, 0);
-                    unsigned j;
-                    for (j = 0; j < MUSICA_BUFFER_BYTES / 2; j++) {
-                        short amostra;
-                        memcpy(&amostra, musicaDados + posicao, sizeof(amostra));
-                        musicaAmostras[i][j] = (short)((amostra * ganho) / 32768);
-                        posicao += sizeof(amostra);
-                        if (posicao >= musicaTamanho) posicao = 0;
+                    unsigned j, preenchido = 0;
+                    unsigned char *destino = (unsigned char *)musicaAmostras[i];
+                    while (preenchido < MUSICA_BUFFER_BYTES) {
+                        DWORD restante = musicaTamanho - posicao;
+                        DWORD necessario = MUSICA_BUFFER_BYTES - preenchido;
+                        LONG lidos;
+                        if (!restante) { mmioSeek(musicaArquivo, musicaInicioDados, SEEK_SET); posicao = 0; restante = musicaTamanho; }
+                        if (necessario > restante) necessario = restante;
+                        lidos = mmioRead(musicaArquivo, (HPSTR)(destino + preenchido), (LONG)necessario);
+                        if (lidos <= 0) { memset(destino + preenchido, 0, MUSICA_BUFFER_BYTES - preenchido); break; }
+                        preenchido += (unsigned)lidos; posicao += (DWORD)lidos;
                     }
+                    for (j = 0; j < MUSICA_BUFFER_BYTES / 2; j++)
+                        musicaAmostras[i][j] = (short)((musicaAmostras[i][j] * ganho) / 32768);
                     if (waveOutWrite(musicaSaida, buffer, sizeof(*buffer)) == MMSYSERR_NOERROR)
                         enfileirado[i] = 1;
                 }
@@ -97,6 +104,7 @@ static DWORD WINAPI processaMusicaNoite(LPVOID parametro)
             waveOutReset(musicaSaida);
             memset(enfileirado, 0, sizeof(enfileirado));
             posicao = 0;
+            mmioSeek(musicaArquivo, musicaInicioDados, SEEK_SET);
             estavaAtiva = 0;
         }
         Sleep(10);
@@ -122,8 +130,8 @@ static void encerraMusicaNoite(void)
     }
     musicaSaida = NULL;
     musicaBuffersPreparados = 0;
-    free(musicaDados);
-    musicaDados = NULL;
+    if (musicaArquivo) mmioClose(musicaArquivo, 0);
+    musicaArquivo = NULL;
     musicaNoiteDisponivel = 0;
     musicaNoiteTocando = 0;
 }
@@ -165,13 +173,8 @@ static int inicializaMusicaNoite(void)
         mmioClose(arquivo, 0);
         return 0;
     }
-    musicaDados = (unsigned char *)malloc(dados.cksize);
-    if (!musicaDados || mmioRead(arquivo, (HPSTR)musicaDados, (LONG)dados.cksize) != (LONG)dados.cksize) {
-        mmioClose(arquivo, 0);
-        encerraMusicaNoite();
-        return 0;
-    }
-    mmioClose(arquivo, 0);
+    musicaArquivo = arquivo;
+    musicaInicioDados = (LONG)dados.dwDataOffset;
     musicaTamanho = dados.cksize;
     erro = waveOutOpen(&musicaSaida, WAVE_MAPPER, &wave, 0, 0, CALLBACK_NULL);
     if (erro != MMSYSERR_NOERROR) {
@@ -321,6 +324,8 @@ void inicializaAudio(void)
     abreSom("assets/audio/horse-gallop4.wav", "sndGallop4");
     if (!abreSom("assets/audio/zombie-fire.wav", "sndZombieFire"))
         printf("Erro ao carregar o som do zumbi queimando.\n");
+    abreSom("assets/audio/flecha-disparo.wav", "sndArrow");
+    abreSom("assets/audio/flecha-impacto.wav", "sndArrowImpact");
     musicaNoiteDisponivel = inicializaMusicaNoite();
     if (musicaNoiteDisponivel) {
         printf("Musica noturna carregada.\n");
@@ -334,7 +339,7 @@ void inicializaAudio(void)
 void audioQuebra(void) { tocaSom("sndDamage"); }
 void audioQuebraBloco(int tipo)
 {
-    if (tipo == VIDRO)
+    if (tipo == VIDRO || tipo == VIDRO_AZUL)
         tocaSom("sndGlass");
     else               tocaSom("sndDamage");
 }
@@ -344,6 +349,8 @@ void audioDano(void)
     tocaSom("sndHurt");
 }
 void audioAtaque(void) { tocaSom("sndDamage"); }
+void audioFlechaDisparo(void) { tocaSom("sndArrow"); }
+void audioFlechaImpacto(void) { tocaSom("sndArrowImpact"); }
 void audioZumbiAtingido(void) { tocaSom("sndZombieHit"); }
 void audioZumbiMorreu(void)
 {

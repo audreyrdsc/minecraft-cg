@@ -73,6 +73,9 @@ extern void direcaoDoRaio(float *dx, float *dy, float *dz);
 extern void desenhaBloco(int tipo, float tom, int faces);
 extern void audioDano(void);
 extern void audioAtaque(void);
+extern void audioFlechaDisparo(void);
+extern void audioFlechaImpacto(void);
+extern void emiteParticulasBloco(float x, float y, float z, int tipo);
 extern void audioZumbiAtingido(void);
 extern void audioZumbiMorreu(void);
 extern void audioSpawnZumbi(void);
@@ -98,6 +101,33 @@ typedef struct {
 } FogoZumbi;
 
 static Zumbi zumbis[MAX_ZUMBIS];
+int progressoCombate[3] = {0, 0, 0};
+int vitoriaConfirmada = 0;
+typedef struct { int ativo; float x,y,z,vx,vy,vz,vida; } Flecha;
+static Flecha flechas[16];
+int objetivoConcluido(void) { return progressoCombate[0] >= 3 && progressoCombate[1] >= 3 && progressoCombate[2] >= 3; }
+void limpaFlechas(void) { memset(flechas, 0, sizeof(flechas)); }
+static void disparaFlecha(Zumbi *e) {
+    int i; float dx = jogadorX-e->x, dy = jogadorY+0.9f-(e->y+1.4f), dz = jogadorZ-e->z;
+    float d = sqrtf(dx*dx+dy*dy+dz*dz); if (d < 0.01f) return;
+    for (i=0;i<16;i++) if (!flechas[i].ativo) {
+        Flecha *f=&flechas[i]; f->ativo=1; f->x=e->x; f->y=e->y+1.4f; f->z=e->z;
+        f->vx=dx/d*8.0f; f->vy=dy/d*8.0f; f->vz=dz/d*8.0f; f->vida=3.0f; audioFlechaDisparo(); return;
+    }
+}
+static void atualizaFlechas(float dt) {
+    int i, k; for (i=0;i<16;i++) if (flechas[i].ativo) {
+        Flecha *f=&flechas[i]; int passos=(int)ceilf(dt*8.0f/0.15f); if (passos<1) passos=1;
+        f->vida-=dt;
+        for(k=0;k<passos && f->ativo;k++) {
+            f->x+=f->vx*dt/passos; f->y+=f->vy*dt/passos; f->z+=f->vz*dt/passos;
+            if (blocoSolido((int)floorf(f->x),(int)floorf(f->y),(int)floorf(f->z))) { f->ativo=0; audioFlechaImpacto(); emiteParticulasBloco(f->x,f->y,f->z,0); }
+            else if (fabsf(f->x-jogadorX)<0.35f && fabsf(f->z-jogadorZ)<0.35f && f->y>=jogadorY && f->y<=jogadorY+1.8f) { vidaJogador-=3.0f; audioDano(); f->ativo=0; }
+        }
+        if(f->vida<=0) f->ativo=0;
+    }
+}
+
 static FogoZumbi fogos[MAX_ZUMBIS];
 static float tempoSpawn = 0.0f;
 static int sequenciaSpawn = 0;
@@ -344,6 +374,7 @@ void desenhaDrops(void)
 void iniciaEntidades(void)
 {
     int i;
+    memset(progressoCombate, 0, sizeof(progressoCombate)); vitoriaConfirmada = 0; limpaFlechas();
     for (i = 0; i < MAX_ZUMBIS; i++) zumbis[i].ativo = 0;
     for (i = 0; i < MAX_ZUMBIS; i++) {
         fogos[i].ativo = 0;
@@ -563,7 +594,7 @@ void cancelaMontaria(void) { cavaloMontado = 0; audioAtualizaGalope(0); }
 int alternaMontaria(void)
 {
     Animal *a = &animais[ANIMAL_CAVALO];
-    int i;
+    int i, raio;
     if (!a->ativo) return 0;
     if (!cavaloMontado) {
         float dx = jogadorX - a->x, dz = jogadorZ - a->z;
@@ -573,22 +604,45 @@ int alternaMontaria(void)
         jogadorProximoCavalo = 1;
         jogadorX = a->x; jogadorY = a->y + 1.15f; jogadorZ = a->z;
         velocidadeVertical = 0.0f;
+        distanciaQueda = 0.0f;
         audioMontaria();
         return 1;
     }
-    for (i = 0; i < 8; i++) {
-        float angulo = i * PI / 4.0f;
-        float x = a->x + cosf(angulo) * 1.35f;
-        float z = a->z + sinf(angulo) * 1.35f;
-        int y = chaoSeguroAnimal((int)floorf(x), (int)floorf(z));
-        if (y >= 0 && fabsf(y - a->y) <= 1.0f && posicaoLivre(x, (float)y, z)) {
-            jogadorX = x; jogadorY = (float)y; jogadorZ = z;
-            velocidadeVertical = 0.0f;
-            cavaloMontado = 0;
-            audioAtualizaGalope(0);
-            audioMontaria();
-            return 1;
+    /* Procurar o apoio real ao redor do cavalo, inclusive blocos colocados
+       pelo jogador e terreno coberto. A caixa completa de Steve decide se
+       existe espaço; não é preciso exigir o tipo de chão usado no spawn. */
+    for (raio = 0; raio < 2; raio++) {
+        float distancia = raio == 0 ? 1.35f : 2.0f;
+        for (i = 0; i < 8; i++) {
+            float angulo = i * PI / 4.0f;
+            float x = a->x + cosf(angulo) * distancia;
+            float z = a->z + sinf(angulo) * distancia;
+            int y, topo = (int)floorf(a->y) + 1;
+            for (y = topo; y >= 1 && y >= (int)floorf(a->y) - 2; y--) {
+                int apoio = blocoNoMundo((int)floorf(x), y - 1, (int)floorf(z));
+                if (apoio != VAZIO && apoio != AGUA && apoio != TOCHA &&
+                    blocoSolido((int)floorf(x), y - 1, (int)floorf(z)) &&
+                    posicaoLivre(x, (float)y, z)) {
+                    jogadorX = x; jogadorY = (float)y; jogadorZ = z;
+                    velocidadeVertical = 0.0f;
+                    distanciaQueda = 0.0f;
+                    cavaloMontado = 0;
+                    audioAtualizaGalope(0);
+                    audioMontaria();
+                    return 1;
+                }
+            }
         }
+    }
+    /* Se não couber ao lado, sair na posição atual do cavaleiro, desde que
+       livre. A gravidade normal leva Steve ao chão, sem atravessar blocos. */
+    if (posicaoLivre(jogadorX, jogadorY, jogadorZ)) {
+        cavaloMontado = 0;
+        velocidadeVertical = 0.0f;
+        distanciaQueda = 0.0f;
+        audioAtualizaGalope(0);
+        audioMontaria();
+        return 1;
     }
     return 0;
 }
@@ -765,7 +819,7 @@ static void tentaSpawnarZumbi(void)
     if (chao + 1 >= 15 || blocoSolido(x, chao + 1, z)) return;
 
     zumbis[slot].ativo = 1;
-    zumbis[slot].tipo = biomaProcedural(x, z) == 2 ? 1 : 0;
+    zumbis[slot].tipo = sequenciaSpawn % 3;
     zumbis[slot].x = x + 0.5f;
     zumbis[slot].z = z + 0.5f;
     zumbis[slot].y = chao + 1.0f;
@@ -785,6 +839,7 @@ void atualizaEntidades(float dt)
     int i;
 
     if (tempoAtaqueJogador > 0.0f) tempoAtaqueJogador -= dt;
+    atualizaFlechas(dt);
 
     for (i = 0; i < MAX_ZUMBIS; i++) {
         Zumbi *zumbi = &zumbis[i];
@@ -819,8 +874,12 @@ void atualizaEntidades(float dt)
         dx = jogadorX - zumbi->x;
         dz = jogadorZ - zumbi->z;
         distancia = sqrtf(dx * dx + dz * dz);
-        if (distancia > 1.25f && distancia > 0.001f) {
-            float passo = (zumbi->tipo ? 0.85f : 1.25f) * dt;
+        if (zumbi->tipo == 2 && distancia <= 8.0f && distancia > 0.001f) {
+            zumbi->faseCaminhada += dt * 3.0f;
+            if (zumbi->tempoAtaque <= 0.0f) { disparaFlecha(zumbi); zumbi->tempoAtaque = 2.0f; }
+        } else if (distancia > 1.25f && distancia > 0.001f) {
+            float passo = (zumbi->tipo == 1 ? (sinf(zumbi->faseCaminhada) > 0.0f ? 1.5f : 0.0f) : 1.25f) * dt;
+            if (zumbi->tipo == 1) zumbi->faseCaminhada += dt * 5.0f;
             float nx = zumbi->x + dx / distancia * passo;
             float nz = zumbi->z + dz / distancia * passo;
             if (blocoSolido((int)floorf(nx), (int)floorf(zumbi->y),
@@ -915,6 +974,7 @@ int atacaInimigo(void)
     zumbis[melhor].tempoDano = 0.35f;
     if (zumbis[melhor].vida <= 0.0f) {
         audioZumbiMorreu();
+        if (zumbis[melhor].tipo >= 0 && zumbis[melhor].tipo < 3) progressoCombate[zumbis[melhor].tipo]++;
         fogos[melhor].ativo = 0;
         zumbis[melhor].ativo = 0;
         criaDrop(zumbis[melhor].tipo ? CRISTAL : MACA,
@@ -933,6 +993,11 @@ static float anguloBracoZumbi(float fase, int lado)
 void desenhaEntidades(void)
 {
     int i;
+    glDisable(GL_TEXTURE_2D); glColor3f(0.78f,0.66f,0.42f); glLineWidth(3.0f);
+    glBegin(GL_LINES); for (i=0;i<16;i++) if (flechas[i].ativo) {
+        glVertex3f(flechas[i].x,flechas[i].y,flechas[i].z);
+        glVertex3f(flechas[i].x-flechas[i].vx*0.06f,flechas[i].y-flechas[i].vy*0.06f,flechas[i].z-flechas[i].vz*0.06f);
+    } glEnd(); glLineWidth(1.0f); glEnable(GL_TEXTURE_2D);
 
     for (i = 0; i < MAX_ZUMBIS; i++) {
         Zumbi *zumbi = &zumbis[i];
@@ -944,8 +1009,8 @@ void desenhaEntidades(void)
 
         /* Silhueta de zumbi: pele verde, camisa azul-esverdeada e calça
            azul, com volumes separados para não parecer um bloco único. */
-        corpo = CAMISA;
-        cabeca = FOLHA;
+        corpo = zumbi->tipo == 2 ? PEDRA : CAMISA;
+        cabeca = zumbi->tipo == 2 ? PEDRA : FOLHA;
         passoPerna = sinf(zumbi->faseCaminhada) * 32.0f;
         dxJogador = jogadorX - zumbi->x;
         dzJogador = jogadorZ - zumbi->z;
@@ -959,9 +1024,20 @@ void desenhaEntidades(void)
         glTranslatef(zumbi->x, zumbi->y, zumbi->z);
         glRotatef(anguloFrente, 0.0f, 1.0f, 0.0f);
 
+        if (zumbi->tipo == 1) {
+            glDisable(GL_TEXTURE_2D); glColor3f(0.25f,0.85f,0.22f);
+            glPushMatrix(); glTranslatef(0.0f,0.55f + 0.15f*fmaxf(0.0f,sinf(zumbi->faseCaminhada)),0.0f); glScalef(0.9f,0.9f,0.9f); glutSolidCube(1.0); glPopMatrix();
+            glColor3f(0.04f,0.15f,0.03f); glPushMatrix(); glTranslatef(-0.19f,0.7f,-0.46f); glutSolidCube(0.12); glTranslatef(0.38f,0.0f,0.0f); glutSolidCube(0.12); glPopMatrix();
+            glEnable(GL_TEXTURE_2D); glPopMatrix(); continue;
+        }
+        if (zumbi->tipo == 2) {
+            glDisable(GL_TEXTURE_2D); glColor3f(0.40f,0.24f,0.10f); glLineWidth(4.0f);
+            glBegin(GL_LINE_STRIP); glVertex3f(-0.45f,1.55f,-0.45f); glVertex3f(-0.62f,1.1f,-0.55f); glVertex3f(-0.45f,0.65f,-0.45f); glEnd();
+            glLineWidth(1.0f); glEnable(GL_TEXTURE_2D);
+        }
         glPushMatrix();
-        glTranslatef(-0.30f, 0.68f, -0.30f);
-        glScalef(0.60f, 0.82f, 0.60f);
+        glTranslatef(zumbi->tipo == 2 ? -0.16f : -0.30f, 0.68f, zumbi->tipo == 2 ? -0.14f : -0.30f);
+        glScalef(zumbi->tipo == 2 ? 0.32f : 0.60f, 0.82f, zumbi->tipo == 2 ? 0.28f : 0.60f);
         desenhaBloco(corpo, 1.0f, TODAS_FACES);
         glPopMatrix();
 
@@ -993,14 +1069,14 @@ void desenhaEntidades(void)
         glTranslatef(-0.20f, 0.04f, -0.15f);
         glRotatef(-passoPerna, 1.0f, 0.0f, 0.0f);
         glScalef(0.20f, 0.66f, 0.24f);
-        desenhaBloco(CALCA, 1.0f, TODAS_FACES);
+        desenhaBloco(zumbi->tipo == 2 ? PEDRA : CALCA, 1.0f, TODAS_FACES);
         glPopMatrix();
 
         glPushMatrix();
         glTranslatef(0.02f, 0.04f, -0.15f);
         glRotatef(passoPerna, 1.0f, 0.0f, 0.0f);
         glScalef(0.20f, 0.66f, 0.24f);
-        desenhaBloco(CALCA, 1.0f, TODAS_FACES);
+        desenhaBloco(zumbi->tipo == 2 ? PEDRA : CALCA, 1.0f, TODAS_FACES);
         glPopMatrix();
 
         /* Olhos escuros e boca na face voltada para -z. */

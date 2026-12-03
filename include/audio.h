@@ -7,6 +7,8 @@ void audioQuebraBloco(int tipo);
 void audioColeta(void);
 void audioDano(void);
 void audioAtaque(void);
+void audioFlechaDisparo(void);
+void audioFlechaImpacto(void);
 void audioZumbiAtingido(void);
 void audioZumbiMorreu(void);
 void audioComer(void);

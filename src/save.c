@@ -89,7 +89,7 @@ int salvaJogo(const char *caminho)
     if (!arquivo) return 0;
     memset(&cabecalho, 0, sizeof(cabecalho));
     memcpy(cabecalho.assinatura, "MCGSV01", 7);
-    cabecalho.versao = 7;
+    cabecalho.versao = 8;
     cabecalho.seed = sementeMundo;
     cabecalho.jogadorX = jogadorX;
     cabecalho.jogadorY = jogadorY;
@@ -108,7 +108,9 @@ int salvaJogo(const char *caminho)
         fwrite(mundo, sizeof(mundo), 1, arquivo) != 1 ||
         fwrite(&inventario, sizeof(inventario), 1, arquivo) != 1 ||
         !salvaEstadoEntidades(arquivo) ||
-        !salvaEstadoAnimais(arquivo)) {
+        !salvaEstadoAnimais(arquivo) ||
+        fwrite(progressoCombate, sizeof(progressoCombate), 1, arquivo) != 1 ||
+        fwrite(&vitoriaConfirmada, sizeof(vitoriaConfirmada), 1, arquivo) != 1) {
         fclose(arquivo);
         remove(caminhoTemporario);
         return 0;
@@ -141,7 +143,7 @@ int carregaJogo(const char *caminho)
     if (!arquivo) return 0;
     if (fread(&cabecalho, sizeof(cabecalho), 1, arquivo) != 1 ||
         memcmp(cabecalho.assinatura, "MCGSV01", 7) != 0 ||
-        (cabecalho.versao != 5 && cabecalho.versao != 6 && cabecalho.versao != 7)) {
+        (cabecalho.versao != 5 && cabecalho.versao != 6 && cabecalho.versao != 7 && cabecalho.versao != 8)) {
         fclose(arquivo);
         return 0;
     }
@@ -155,7 +157,13 @@ int carregaJogo(const char *caminho)
         fclose(arquivo);
         return 0;
     }
-    if (cabecalho.versao < 7 && !preservaSaveAntigo(arquivo, caminho, cabecalho.versao)) {
+    if (cabecalho.versao >= 8) {
+        int progresso[3], confirmada;
+        if (fread(progresso, sizeof(progresso), 1, arquivo) != 1 || fread(&confirmada, sizeof(confirmada), 1, arquivo) != 1) { free(blocos); fclose(arquivo); return 0; }
+        memcpy(progressoCombate, progresso, sizeof(progresso)); vitoriaConfirmada = confirmada;
+    } else { memset(progressoCombate, 0, sizeof(progressoCombate)); vitoriaConfirmada = 0; }
+    limpaFlechas();
+    if (cabecalho.versao < 8 && !preservaSaveAntigo(arquivo, caminho, cabecalho.versao)) {
         free(blocos);
         fclose(arquivo);
         return 0;
@@ -218,6 +226,7 @@ int carregaJogo(const char *caminho)
     if (cabecalho.versao == 5) iniciaAnimais();
     itemSelecionado = cabecalho.itemSelecionado;
     defineChuva(cabecalho.chuva);
+    revisaoMundo++;
     invalidaCacheFacesTodos();
     marcaTodosChunksSujo();
     sincronizaHotbar();

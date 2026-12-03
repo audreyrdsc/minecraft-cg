@@ -135,11 +135,14 @@ int main(void)
         mundo[paredeX][1][paredeZ] = VAZIO;
         mundo[paredeX][2][paredeZ] = VAZIO;
     }
+    progressoCombate[0] = 3; progressoCombate[1] = 2; progressoCombate[2] = 1; vitoriaConfirmada = 0;
     assert(salvaJogo(caminho));
+    memset(progressoCombate, 0, sizeof(progressoCombate));
     cancelaMontaria();
     animais[ANIMAL_CAVALO].x = 10.0f;
     assert(carregaJogo(caminho));
     assert(jogadorMontado() && animais[ANIMAL_CAVALO].x > xCavalo);
+    assert(progressoCombate[0] == 3 && progressoCombate[1] == 2 && progressoCombate[2] == 1);
     {
         float mapaX, mapaZ;
         assert(posicaoAnimalMapa(ANIMAL_CAVALO, &mapaX, &mapaZ));

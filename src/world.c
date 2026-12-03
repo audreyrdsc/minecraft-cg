@@ -10,6 +10,7 @@
 #endif
 
 unsigned char mundo[LADO][ALTURA_MUNDO][LADO];
+unsigned int revisaoMundo = 0;
 
 int dentroDoMundo(int x, int y, int z)
 {
@@ -21,6 +22,7 @@ int dentroDoMundo(int x, int y, int z)
 void colocaBloco(int tipo, int x, int y, int z)
 {
     if (dentroDoMundo(x, y, z)) {
+        if (mundo[x][y][z] != (unsigned char)tipo) revisaoMundo++;
         mundo[x][y][z] = (unsigned char)tipo;
         invalidaCacheFaces(x, y, z);
         marcaChunkSujo(x, z);

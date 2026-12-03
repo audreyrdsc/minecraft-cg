@@ -9,6 +9,7 @@
 #define MAPA_ESCALA 4
 #define MAPA_RESOLUCAO (LADO * MAPA_ESCALA)
 
+extern unsigned int revisaoMundo;
 extern unsigned char mundo[LADO][ALTURA_MUNDO][LADO];
 
 int dentroDoMundo(int x, int y, int z);

@@ -147,22 +147,27 @@
 /* ------------------------------------------------------------------ */
 
 #define ARQUIVO_ATLAS    "atlas.ppm"
-#define CELULAS_POR_LADO 4      /* N: o atlas tem N x N células */
+#define CELULAS_POR_LADO 8      /* N: o atlas tem N x N células */
 #define TAMANHO_CELULA   16     /* pixels de lado de cada célula */
 
 #define CEL_GRAMA_TOPO  0
 #define CEL_GRAMA_LADO  1       /* terra com faixa de grama no alto */
 #define CEL_TERRA       2
 #define CEL_PEDRA       3
-#define CEL_ANEIS       4       /* topo e base do tronco */
-#define CEL_CASCA       5       /* laterais do tronco */
-#define CEL_FOLHA       6       /* com vazados em magenta (cor-chave) */
-#define CEL_VIDRO       7
-#define CEL_AGUA        8
-#define CEL_AREIA       9
-#define CEL_NEVE        10
-#define CEL_FOLHA_CEREJEIRA 12
-#define CEL_CASCA_CEREJEIRA 13
+#define CEL_ANEIS       8       /* topo e base do tronco */
+#define CEL_CASCA       9       /* laterais do tronco */
+#define CEL_FOLHA       10       /* com vazados em magenta (cor-chave) */
+#define CEL_VIDRO       11
+#define CEL_AGUA        16
+#define CEL_AREIA       17
+#define CEL_NEVE        18
+#define CEL_FOLHA_CEREJEIRA 32
+#define CEL_CASCA_CEREJEIRA 33
+#define CEL_CARVAO 34
+#define CEL_FERRO 35
+#define CEL_CRISTAL 36
+#define CEL_VIDRO_AZUL 37
+#define CEL_TOCHA 38
 #define SEM_TEXTURA     (-1)    /* nuvem e personagem: cor sólida */
 /* As 6 faces de um bloco, uma por bit, para dizer quais desenhar:
    FACE_TOPO | FACE_BASE são só o topo e a base */
@@ -312,7 +317,7 @@ extern unsigned char mundo[LADO][ALTURA_MUNDO][LADO];
 /* Barra de itens da Semana 10. Os nove tipos representam os blocos
    utilizáveis; as quantidades formam o estoque inicial do jogador e são
    alteradas por colocação e coleta de drops. */
-#define NUM_ITENS 13
+#define NUM_ITENS 18
 extern const int tiposItens[NUM_ITENS];
 extern int quantidadesItens[NUM_ITENS];
 extern int itemSelecionado;
@@ -435,7 +440,9 @@ typedef enum {
     ESTADO_INSTRUCOES,
     ESTADO_INVENTARIO,
     ESTADO_CRAFTING,
-    ESTADO_MAPA
+    ESTADO_MAPA,
+    ESTADO_MORTE,
+    ESTADO_VITORIA
 } EstadoJogo;
 
 extern EstadoJogo estadoJogo;
@@ -451,6 +458,7 @@ void movimentoInterface(int x, int y);
 static int numeroBotoesTela(void);
 static void acionaBotaoTela(int indice);
 static int pontoNoBotao(int x, int y, int indice);
+static void entraTelaMorte(void);
 static void desenhaInventario(void);
 static int slotInventarioEm(int x, int y);
 static void interageSlotInventario(int slot, int botao);
@@ -539,6 +547,7 @@ unsigned char *converteRGBA(const unsigned char *rgb, int l, int a)
     unsigned char *rgba = malloc(4 * l * a);
     int i;
 
+    if (!rgba) return NULL;
     for (i = 0; i < l * a; i++) {
         unsigned char r = rgb[3*i], g = rgb[3*i+1], b = rgb[3*i+2];
         int x = i % l, y = i / l;           /* coluna e linha do texel */
@@ -553,7 +562,7 @@ unsigned char *converteRGBA(const unsigned char *rgb, int l, int a)
             rgba[4*i] = 59; rgba[4*i+1] = 122; rgba[4*i+2] = 33;   /* verde da folha */
             rgba[4*i+3] = 0;
         }
-        else if (celula == CEL_VIDRO) rgba[4*i+3] = ALFA_VIDRO;
+        else if (celula == CEL_VIDRO || celula == CEL_VIDRO_AZUL) rgba[4*i+3] = ALFA_VIDRO;
         else if (celula == CEL_AGUA)  rgba[4*i+3] = ALFA_AGUA;
 
     }
@@ -640,6 +649,8 @@ static GLuint texturaTerrenoMapa = 0;
 #define MAPA_DETALHE 16
 #define MAPA_TAMANHO_DETALHADO (LADO * MAPA_DETALHE)
 static int tamanhoTexturaMapa = MAPA_RESOLUCAO;
+static unsigned int revisaoMapa = 0;
+static int mapaGerado = 0;
 static float zoomMapa = 1.0f, inicioMapaX = 0.0f, inicioMapaZ = 0.0f;
 static int arrastandoMapa = 0, ultimoMouseMapaX, ultimoMouseMapaY;
 
@@ -686,12 +697,14 @@ static void inicializaShaderAgua(void)
         "varying vec4 v_cor;\n"
         "varying vec3 v_mundo;\n"
         "varying float v_topo;\n"
+        "varying vec3 v_visao;\n"
         "void main() {\n"
         "  vec4 p = gl_Vertex;\n"
         "  float fase = (u_bloco.x + p.x) * 1.7 + (u_bloco.z + p.z) * 1.35 + u_tempo * 0.55;\n"
         "  float topo = step(0.99, p.y);\n"
         "  p.y += topo * (sin(fase) * 0.014 + cos(fase * 0.63) * 0.006);\n"
         "  gl_Position = gl_ModelViewProjectionMatrix * p;\n"
+        "  v_visao = -(gl_ModelViewMatrix * p).xyz;\n"
         "  v_uv = gl_MultiTexCoord0.st;\n"
         "  v_cor = gl_Color;\n"
         "  v_mundo = u_bloco + p.xyz;\n"
@@ -705,12 +718,13 @@ static void inicializaShaderAgua(void)
         "varying vec4 v_cor;\n"
         "varying vec3 v_mundo;\n"
         "varying float v_topo;\n"
+        "varying vec3 v_visao;\n"
         "void main() {\n"
-        "  vec2 celula = floor(v_uv * 4.0) / 4.0;\n"
+        "  vec2 celula = floor(v_uv * 8.0) / 8.0;\n"
         "  float onda = sin(v_mundo.x * 8.0 + v_mundo.z * 5.0 + u_tempo * 0.8);\n"
         "  float onda2 = cos(v_mundo.x * 3.0 - v_mundo.z * 9.0 + u_tempo * 0.55);\n"
-        "  vec2 local = fract(v_uv * 4.0 + vec2(onda, onda2) * 0.035 + vec2(u_tempo * 0.004, u_tempo * 0.002));\n"
-        "  vec4 texel = texture2D(u_atlas, celula + local / 4.0);\n"
+        "  vec2 local = fract(v_uv * 8.0 + vec2(onda, onda2) * 0.035 + vec2(u_tempo * 0.004, u_tempo * 0.002));\n"
+        "  vec4 texel = texture2D(u_atlas, celula + local / 8.0);\n"
         "  float textura = dot(texel.rgb, vec3(0.30, 0.59, 0.11));\n"
         "  float movimento = 0.5 + 0.5 * onda;\n"
         "  vec3 profundo = vec3(0.015, 0.12, 0.28);\n"
@@ -723,7 +737,9 @@ static void inicializaShaderAgua(void)
         "  agua += vec3(0.30, 0.66, 0.78) * reflexo * v_topo * 0.32;\n"
         "  agua += vec3(0.42, 0.82, 0.86) * faixa * v_topo * 0.28;\n"
         "  agua += vec3(0.70, 0.92, 0.95) * brilho * v_topo * 0.12;\n"
-        "  float alpha = 0.42 + 0.10 * movimento * v_topo;\n"
+        "  float horizonte = pow(1.0 - abs(normalize(v_visao).y), 3.0);\n"
+        "  agua = mix(agua, vec3(0.34, 0.53, 0.65), horizonte * 0.24 * v_topo);\n"
+        "  float alpha = 0.42 + 0.10 * movimento * v_topo + horizonte * 0.12;\n"
         "  gl_FragColor = vec4(agua * v_cor.rgb, texel.a * alpha);\n"
         "}\n";
     GLuint vs, fs;
@@ -940,24 +956,7 @@ void carregaAtlas(void)
         exit(1);
     }
     unsigned char *rgba = converteRGBA(rgb, l, a);
-
-    /* Deriva texturas pixeladas de cerejeira das celulas ja existentes. */
-    for (int py = 0; py < TAMANHO_CELULA; py++)
-        for (int px = 0; px < TAMANHO_CELULA; px++) {
-            int folha = ((16 + py) * l + 32 + px) * 4;
-            int rosa = ((48 + py) * l + px) * 4;
-            int casca = ((16 + py) * l + 16 + px) * 4;
-            int escura = ((48 + py) * l + 16 + px) * 4;
-            int variacao = rgba[folha + 1];
-            rgba[rosa] = (unsigned char)(150 + variacao / 3);
-            rgba[rosa + 1] = (unsigned char)(78 + variacao / 2);
-            rgba[rosa + 2] = (unsigned char)(118 + variacao / 3);
-            rgba[rosa + 3] = rgba[folha + 3];
-            rgba[escura] = rgba[casca] / 3;
-            rgba[escura + 1] = rgba[casca + 1] / 4;
-            rgba[escura + 2] = rgba[casca + 2] / 3;
-            rgba[escura + 3] = 255;
-        }
+    if (!rgba) { free(rgb); fprintf(stderr, "Memoria insuficiente para o atlas.\n"); exit(1); }
 
     glGenTextures(1, &atlas);
     glBindTexture(GL_TEXTURE_2D, atlas);
@@ -1176,6 +1175,11 @@ int celulaDaFace(int tipo, int face)
         case VIDRO: return CEL_VIDRO;
         case AREIA: return CEL_AREIA;
         case NEVE:  return CEL_NEVE;
+        case MINERIO_CARVAO: return CEL_CARVAO;
+        case MINERIO_FERRO: return CEL_FERRO;
+        case CRISTAL: return CEL_CRISTAL;
+        case VIDRO_AZUL: return CEL_VIDRO_AZUL;
+        case TOCHA: return CEL_TOCHA;
         default:    return SEM_TEXTURA;
     }
 }
@@ -1211,7 +1215,7 @@ void coordenadasDaCelula(int celula, float *s0, float *t0, float *lado)
 int passadaDoBloco(int tipo)
 {
     if (tipo == FOLHA || tipo == FOLHA_CEREJEIRA) return PASSADA_RECORTE;
-    if (tipo == VIDRO || tipo == AGUA) return PASSADA_TRANSLUCIDA;
+    if (tipo == VIDRO || tipo == VIDRO_AZUL || tipo == AGUA) return PASSADA_TRANSLUCIDA;
     return PASSADA_OPACA;
 }
 
@@ -1243,7 +1247,7 @@ int blocoOpaco(int tipo)
 int faceVisivel(int tipo, int vizinho)
 {
     if (blocoOpaco(vizinho)) return 0;
-    if (vizinho == tipo && (tipo == AGUA || tipo == VIDRO)) return 0;
+    if (vizinho == tipo && (tipo == AGUA || tipo == VIDRO || tipo == VIDRO_AZUL)) return 0;
     return 1;
 }
 
@@ -1339,7 +1343,7 @@ static void constroiListaChunk(int chunkX, int chunkZ)
                         blocoEm(mundo[x][y][z], x, y, z);
         if (passada == PASSADA_RECORTE && texturaVegetacao) {
             glEnable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, texturaVegetacao);
+            glBindTexture(GL_TEXTURE_2D, atlas);
             glDisable(GL_CULL_FACE);
             glColor3f(0.85f, 0.95f, 0.85f);
             glBegin(GL_QUADS);
@@ -1348,16 +1352,18 @@ static void constroiListaChunk(int chunkX, int chunkZ)
                     unsigned int h = (unsigned int)x * 374761393u ^ (unsigned int)z * 668265263u ^ sementeMundo;
                     int chao = alturaDoTerreno(x, z);
                     float y0 = (float)(chao + 1);
+                    float s0, t0, lado;
+                    coordenadasDaCelula(40 + (int)((h >> 8) % 3u), &s0, &t0, &lado);
                     if ((h % 5u) != 0 || chao + 1 >= ALTURA_MUNDO ||
                         mundo[x][chao][z] != GRAMA || mundo[x][chao + 1][z] != VAZIO) continue;
-                    glTexCoord2f(0, 1); glVertex3f(x + 0.15f, y0, z + 0.15f);
-                    glTexCoord2f(1, 1); glVertex3f(x + 0.85f, y0, z + 0.85f);
-                    glTexCoord2f(1, 0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.85f);
-                    glTexCoord2f(0, 0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.15f);
-                    glTexCoord2f(0, 1); glVertex3f(x + 0.85f, y0, z + 0.15f);
-                    glTexCoord2f(1, 1); glVertex3f(x + 0.15f, y0, z + 0.85f);
-                    glTexCoord2f(1, 0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.85f);
-                    glTexCoord2f(0, 0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.15f);
+                    glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.15f);
+                    glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.85f);
+                    glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.85f);
+                    glTexCoord2f(s0, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.15f);
+                    glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.15f);
+                    glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.85f);
+                    glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.85f);
+                    glTexCoord2f(s0, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.15f);
                 }
             glEnd();
             glEnable(GL_CULL_FACE);
@@ -1587,6 +1593,54 @@ static void desenhaSelecaoBloco(void)
 /* distante ao mais próximo.                                          */
 /* ------------------------------------------------------------------ */
 
+/* O avanço é verificado com uma pequena caixa, incluindo a vizinhança do
+   plano próximo da câmera. A contração é imediata; só o retorno é suave. */
+static float fatorCamera = 1.0f;
+
+static int espacoCameraLivre(float x, float y, float z)
+{
+    const float margem = 0.16f;
+    int ix, iy, iz;
+    for (ix = (int)floorf(x - margem); ix <= (int)floorf(x + margem); ix++)
+        for (iy = (int)floorf(y - margem); iy <= (int)floorf(y + margem); iy++)
+            for (iz = (int)floorf(z - margem); iz <= (int)floorf(z + margem); iz++)
+                if (blocoSolido(ix, iy, iz)) return 0;
+    return 1;
+}
+
+static float fatorCameraPermitido(void)
+{
+    const int passos = 100;
+    float ry = yaw * PI / 180.0f;
+    float dx = -sinf(ry) * DISTANCIA_CAMERA;
+    float dz = cosf(ry) * DISTANCIA_CAMERA;
+    float y = jogadorY + ALTURA_OLHOS;
+    int i;
+    if (!espacoCameraLivre(jogadorX, y, jogadorZ)) return 0.0f;
+    for (i = 1; i <= passos; i++) {
+        float t = (float)i / passos;
+        if (!espacoCameraLivre(jogadorX + dx * t, y + ELEVACAO_CAMERA * t,
+                               jogadorZ + dz * t))
+            return (float)(i - 1) / passos;
+    }
+    return 1.0f;
+}
+
+static void atualizaCameraTerceiraPessoa(float dt)
+{
+    float permitido = fatorCameraPermitido();
+    if (fatorCamera > permitido) fatorCamera = permitido;
+    else {
+        fatorCamera += (permitido - fatorCamera) * (1.0f - expf(-5.0f * dt));
+        if (fatorCamera > permitido) fatorCamera = permitido;
+    }
+}
+
+static int cameraMuitoProxima(void)
+{
+    return fminf(fatorCamera, fatorCameraPermitido()) < 0.16f;
+}
+
 void posicaoDoOlho(float *x, float *y, float *z)
 {
     *x = jogadorX;                                      /* olhos do personagem */
@@ -1597,9 +1651,10 @@ void posicaoDoOlho(float *x, float *y, float *z)
         float ry = yaw * PI / 180.0f;
         float frenteX = sinf(ry), frenteZ = -cosf(ry);  /* só o plano do chão */
 
-        *x -= frenteX * DISTANCIA_CAMERA;               /* atrás */
-        *y += ELEVACAO_CAMERA;                          /* acima, altura fixa */
-        *z -= frenteZ * DISTANCIA_CAMERA;
+        float fator = fminf(fatorCamera, fatorCameraPermitido());
+        *x -= frenteX * DISTANCIA_CAMERA * fator;
+        *y += ELEVACAO_CAMERA * fator;
+        *z -= frenteZ * DISTANCIA_CAMERA * fator;
     }
 }
 
@@ -2022,7 +2077,7 @@ int blocoMirado(HitBloco *hit)
     hit->encontrado = 0;
     posicaoDoOlho(&olhoX, &olhoY, &olhoZ);
     direcaoDoRaio(&dx, &dy, &dz);
-    if (modoCamera == TERCEIRA_PESSOA)
+    if (modoCamera == TERCEIRA_PESSOA && !cameraMuitoProxima())
         raioAtingeJogador(olhoX, olhoY, olhoZ, dx, dy, dz,
                           &limiteJogador);
 
@@ -2140,8 +2195,7 @@ void interageComBloco(int botao)
         if (tiposItens[itemSelecionado] == PICARETA &&
             !gastaDurabilidade(PICARETA))
             return;
-        criaDrop(hit.tipo == TRONCO_CEREJEIRA ? TRONCO :
-                 (hit.tipo == FOLHA_CEREJEIRA ? FOLHA : hit.tipo),
+        criaDrop(hit.tipo,
                  hit.x + 0.5f, hit.y + 0.5f, hit.z + 0.5f);
         audioQuebraBloco(hit.tipo);
         emiteParticulasBloco(hit.x + 0.5f, hit.y + 0.5f, hit.z + 0.5f, hit.tipo);
@@ -2388,7 +2442,7 @@ void construirMundo(void)
 
 const int tiposItens[NUM_ITENS] = {
     GRAMA, TERRA, PEDRA, TRONCO, FOLHA, AREIA, TOCHA, NEVE, VIDRO, MACA,
-    PICARETA, ESPADA, CRISTAL
+    PICARETA, ESPADA, CRISTAL, VIDRO_AZUL, MINERIO_CARVAO, MINERIO_FERRO, TRONCO_CEREJEIRA, FOLHA_CEREJEIRA
 };
 int quantidadesItens[NUM_ITENS] = { 0 };
 int itemSelecionado = 0;
@@ -2562,6 +2616,7 @@ static void iniciaInventario(void)
     adicionaAoInventario(TOCHA, 8);
     adicionaAoInventario(NEVE, 32);
     adicionaAoInventario(VIDRO, 16);
+    adicionaAoInventario(VIDRO_AZUL, 8);
     adicionaAoInventario(MACA, 12);
     adicionaAoInventario(PICARETA, 1);
     adicionaAoInventario(ESPADA, 1);
@@ -2692,7 +2747,7 @@ void direcaoDoOlhar(float *dx, float *dy, float *dz)
    olho deslocado e o alvo usado por gluLookAt. */
 void direcaoDoRaio(float *dx, float *dy, float *dz)
 {
-    if (modoCamera == PRIMEIRA_PESSOA) {
+    if (modoCamera == PRIMEIRA_PESSOA || cameraMuitoProxima()) {
         direcaoDoOlhar(dx, dy, dz);
     } else {
         float olhoX, olhoY, olhoZ;
@@ -2872,7 +2927,7 @@ void posicionaCamera(void)
     direcaoDoOlhar(&dx, &dy, &dz);
     posicaoDoOlho(&olhoX, &olhoY, &olhoZ);
 
-    if (modoCamera == PRIMEIRA_PESSOA) {
+    if (modoCamera == PRIMEIRA_PESSOA || cameraMuitoProxima()) {
         gluLookAt(olhoX, olhoY, olhoZ,
                   olhoX + dx, olhoY + dy, olhoZ + dz,
                   0.0, 1.0, 0.0);
@@ -2911,7 +2966,7 @@ int teclas[256];        /* teclas de caractere: 1 pressionada, 0 solta */
 int especiais[256];     /* teclas especiais (setas, F5): idem */
 static void retanguloIconeMapa(float *x, float *y, float *lado)
 {
-    const float larguraBarra = NUM_ITENS * 58.0f + (NUM_ITENS - 1) * 6.0f + 24.0f;
+    const float larguraBarra = NUM_ITENS * 48.0f + (NUM_ITENS - 1) * 4.0f + 24.0f;
     float barraX = (larguraJanela - larguraBarra) / 2.0f;
 #if DEMO_UI_FIXED_BAR
     barraX = DEMO_UI_FIXED_BAR_X;
@@ -2955,9 +3010,8 @@ static void limitaVistaMapa(void)
    da camera ou do horario; folhas e vidro conservam o alfa do atlas. */
 static unsigned char *geraSuperficieMapa(void)
 {
-    unsigned char atlasPixels[64 * 64 * 4];
-    unsigned char vegetacaoPixels[16 * 16 * 4];
-    unsigned char cores[27][3];
+    unsigned char atlasPixels[CELULAS_POR_LADO * TAMANHO_CELULA * CELULAS_POR_LADO * TAMANHO_CELULA * 4];
+    unsigned char cores[28][3];
     unsigned char *pixels = (unsigned char *)calloc((size_t)MAPA_TAMANHO_DETALHADO * MAPA_TAMANHO_DETALHADO, 3);
     int x, z, y, sx, sz, tipo;
     GLfloat cor[4];
@@ -2965,9 +3019,7 @@ static unsigned char *geraSuperficieMapa(void)
     glPushAttrib(GL_CURRENT_BIT | GL_TEXTURE_BIT | GL_PIXEL_MODE_BIT);
     glBindTexture(GL_TEXTURE_2D, atlas);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlasPixels);
-    glBindTexture(GL_TEXTURE_2D, texturaVegetacao);
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, vegetacaoPixels);
-    for (tipo = 0; tipo < 27; tipo++) {
+    for (tipo = 0; tipo < 28; tipo++) {
         corDaFace(tipo, 1.0f, 1.0f);
         glGetFloatv(GL_CURRENT_COLOR, cor);
         cores[tipo][0] = (unsigned char)(cor[0] * 255.0f);
@@ -2985,7 +3037,7 @@ static unsigned char *geraSuperficieMapa(void)
             }
         }
         for (y = base; y < ALTURA_MUNDO; y++) {
-            int celula, proximo, vegetacao = 0;
+            int celula, proximo, vegetacao = 0, planta = 0;
             tipo = mundo[x][y][z];
             if (tipo == VAZIO || tipo == NUVEM) continue;
             proximo = y + 1 < ALTURA_MUNDO ? mundo[x][y + 1][z] : VAZIO;
@@ -2993,6 +3045,7 @@ static unsigned char *geraSuperficieMapa(void)
             if (tipo == GRAMA && proximo == VAZIO && y == alturaDoTerreno(x, z)) {
                 unsigned int h = (unsigned int)x * 374761393u ^ (unsigned int)z * 668265263u ^ sementeMundo;
                 vegetacao = h % 5u == 0;
+                planta = 40 + (int)((h >> 8) % 3u);
             }
             celula = celulaDaFace(tipo, FACE_TOPO);
             for (sz = 0; sz < MAPA_DETALHE; sz++) for (sx = 0; sx < MAPA_DETALHE; sx++) {
@@ -3000,9 +3053,9 @@ static unsigned char *geraSuperficieMapa(void)
                 int r, g, b, alfa = 255, c;
                 if (tipo == TOCHA && (sx < 6 || sx > 9 || sz < 6 || sz > 9)) continue;
                 if (celula != SEM_TEXTURA) {
-                    int a = (((celula / 4) * 16 + sz) * 64 + (celula % 4) * 16 + sx) * 4;
+                    int a = (((celula / CELULAS_POR_LADO) * 16 + sz) * (CELULAS_POR_LADO * 16) + (celula % CELULAS_POR_LADO) * 16 + sx) * 4;
                     r = atlasPixels[a]; g = atlasPixels[a + 1]; b = atlasPixels[a + 2]; alfa = atlasPixels[a + 3];
-                } else if (tipo >= 0 && tipo < 27) {
+                } else if (tipo >= 0 && tipo < 28) {
                     r = cores[tipo][0]; g = cores[tipo][1]; b = cores[tipo][2];
                 } else { r = 255; g = 0; b = 255; }
                 /* Mistura por camada preserva a superficie sob vidro e vazados. */
@@ -3013,11 +3066,11 @@ static unsigned char *geraSuperficieMapa(void)
                 /* As duas laminas verticais da vegetacao vistas de cima. */
                 if (vegetacao && sx >= 2 && sx <= 13 &&
                     (sz == sx || sz == 15 - sx)) {
-                    int a = (10 * 16 + sx) * 4;
-                    if (vegetacaoPixels[a + 3]) {
-                        pixels[d] = vegetacaoPixels[a];
-                        pixels[d + 1] = vegetacaoPixels[a + 1];
-                        pixels[d + 2] = vegetacaoPixels[a + 2];
+                    int a = (((planta / CELULAS_POR_LADO) * 16 + 10) * (CELULAS_POR_LADO * 16) + (planta % CELULAS_POR_LADO) * 16 + sx) * 4;
+                    if (atlasPixels[a + 3]) {
+                        pixels[d] = atlasPixels[a];
+                        pixels[d + 1] = atlasPixels[a + 1];
+                        pixels[d + 2] = atlasPixels[a + 2];
                     }
                 }
             }
@@ -3031,6 +3084,7 @@ static void abreMapa(void)
     unsigned char *pixels = NULL;
     GLint limite = 0;
     GLenum erroTextura;
+    if (mapaGerado && revisaoMapa == revisaoMundo) goto exibe_mapa;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limite);
     if (limite >= MAPA_TAMANHO_DETALHADO) pixels = geraSuperficieMapa();
     tamanhoTexturaMapa = pixels ? MAPA_TAMANHO_DETALHADO : MAPA_RESOLUCAO;
@@ -3071,6 +3125,8 @@ static void abreMapa(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, atlas);
+    revisaoMapa = revisaoMundo; mapaGerado = 1;
+exibe_mapa:
     zoomMapa = 1.0f; inicioMapaX = inicioMapaZ = 0.0f; arrastandoMapa = 0;
     memset(teclas, 0, sizeof(teclas));
     memset(especiais, 0, sizeof(especiais));
@@ -3094,6 +3150,18 @@ void teclado(unsigned char tecla, int x, int y)
 
     teclas[tolower(tecla)] = 1;             /* estado: para as ações contínuas */
 
+    if (estadoJogo == ESTADO_MORTE) {
+        if (tecla == 9) botaoSelecionado = (botaoSelecionado + 1) % 2;
+        else if (tecla == 13 || tecla == ' ') acionaBotaoTela(botaoSelecionado);
+        glutPostRedisplay(); return;
+    }
+    if (estadoJogo == ESTADO_VITORIA) {
+        if (tecla == 13 || tecla == ' ') {
+            vitoriaConfirmada = 1;
+            estadoJogo = ESTADO_JOGANDO; memset(teclas, 0, sizeof(teclas));
+        }
+        glutPostRedisplay(); return;
+    }
     if (estadoJogo == ESTADO_MAPA) {
         if (tecla == 27 || tecla == 9) fechaMapa();
         glutPostRedisplay();
@@ -3170,7 +3238,7 @@ void teclado(unsigned char tecla, int x, int y)
             itemSelecionado = tolower(tecla) - '1';
             break;
         case '0':
-            itemSelecionado = NUM_ITENS - 1;
+            itemSelecionado = indiceDoItem(MACA);
             break;
         case 'f':
             consomeAlimento();
@@ -3339,6 +3407,7 @@ void alternaCaptura(void)
 /* Clique com o cursor liberado: captura de novo */
 void cliqueMouse(int botao, int estado, int x, int y)
 {
+    if (estadoJogo == ESTADO_VITORIA) return;
     if (estadoJogo == ESTADO_MAPA) {
         float px, py, lado, fechar, mx, my, ml;
         if (botao == GLUT_LEFT_BUTTON && estado == GLUT_UP) {
@@ -3378,7 +3447,7 @@ void cliqueMouse(int botao, int estado, int x, int y)
         return;
     }
 
-    if (estadoJogo == ESTADO_MENU_PRINCIPAL ||
+    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_MENU_PRINCIPAL ||
         estadoJogo == ESTADO_PAUSADO ||
         estadoJogo == ESTADO_INSTRUCOES) {
         if (botao == GLUT_LEFT_BUTTON) {
@@ -3596,6 +3665,7 @@ void atualiza(void)
         moveJogador(mx * passo, velocidadeVertical * dt, mz * passo);
     }
     atualizaChunks(jogadorX, jogadorZ, DISTANCIA_CARGA_CHUNK);
+    if (modoCamera == TERCEIRA_PESSOA) atualizaCameraTerceiraPessoa(dt);
 
     /* Se a colisão bloqueou o deslocamento vertical, zerar a velocidade
        evita acumular queda contra o chão ou impulso contra o teto. */
@@ -3611,8 +3681,7 @@ void atualiza(void)
         }
         distanciaQueda = 0.0f;
     }
-    if (vidaJogador <= 0.0f)
-        reapareceJogador();
+    if (vidaJogador <= 0.0f) { entraTelaMorte(); glutPostRedisplay(); return; }
 
     /* animação: quanto o personagem realmente andou no chão (a colisão
        pode ter recusado parte do movimento) */
@@ -3640,8 +3709,8 @@ void atualiza(void)
     atualizaAnimais(dt);
     audioAtualizaLatidos();
     atualizaEfeitos(dt);
-    if (vidaJogador <= 0.0f)
-        reapareceJogador();
+    if (objetivoConcluido() && !vitoriaConfirmada && vidaJogador > 0.0f) estadoJogo = ESTADO_VITORIA;
+    if (vidaJogador <= 0.0f) { entraTelaMorte(); glutPostRedisplay(); return; }
 
     glutPostRedisplay();
 }
@@ -3660,6 +3729,15 @@ void atualiza(void)
 EstadoJogo estadoJogo = ESTADO_MENU_PRINCIPAL;
 int botaoSelecionado = 0;
 int fpsExibido = 0;
+
+static void entraTelaMorte(void)
+{
+    estadoJogo = ESTADO_MORTE;
+    botaoSelecionado = 0;
+    memset(teclas, 0, sizeof(teclas));
+    memset(especiais, 0, sizeof(especiais));
+    liberaCursor();
+}
 
 void abreMenu(void)
 {
@@ -4017,6 +4095,7 @@ static void desenhaIdentidadeMenuPrincipal(void)
 
 static int numeroBotoesTela(void)
 {
+    if (estadoJogo == ESTADO_MORTE) return 2;
     if (estadoJogo == ESTADO_MENU_PRINCIPAL) return 2;
     if (estadoJogo == ESTADO_PAUSADO) return 3;
     return 0; /* instrucoes: retorno pelo teclado */
@@ -4024,7 +4103,15 @@ static int numeroBotoesTela(void)
 
 static void acionaBotaoTela(int indice)
 {
-    if (estadoJogo == ESTADO_MENU_PRINCIPAL) {
+    if (estadoJogo == ESTADO_MORTE) {
+        if (indice == 0) {
+            reapareceJogador();
+            limpaFlechas();
+            memset(teclas, 0, sizeof(teclas));
+            memset(especiais, 0, sizeof(especiais));
+            fechaMenu();
+        } else if (indice == 1) exit(0);
+    } else if (estadoJogo == ESTADO_MENU_PRINCIPAL) {
         if (indice == 0) fechaMenu();
         else exit(0);
     } else if (estadoJogo == ESTADO_PAUSADO) {
@@ -4044,6 +4131,18 @@ static void limitesBotao(int indice, float *x0, float *y0,
 {
     float centroY;
 
+    if (estadoJogo == ESTADO_MORTE) {
+        float largura = fminf(300.0f, fmaxf(1.0f, larguraJanela - 64.0f));
+        float painelH = fminf(400.0f, fmaxf(1.0f, alturaJanela - 24.0f));
+        float painelY = (alturaJanela - painelH) / 2.0f;
+        float altura = fminf(72.0f, fmaxf(24.0f, painelH * 0.18f));
+        centroY = painelY + painelH * (indice == 0 ? 0.47f : 0.23f);
+        *x0 = (larguraJanela - largura) / 2.0f;
+        *x1 = *x0 + largura;
+        *y0 = centroY - altura / 2.0f;
+        *y1 = centroY + altura / 2.0f;
+        return;
+    }
     if (numeroBotoesTela() == 3)
         centroY = alturaJanela * (indice == 0 ? 0.42f :
                                   indice == 1 ? 0.29f : 0.16f);
@@ -4082,7 +4181,8 @@ static void desenhaBotao(int indice, const char *texto)
     glDisable(GL_BLEND);
 
     glColor3f(1.0f, 1.0f, 1.0f);
-    desenhaTextoCentralizado(FONTE_TITULO, (x0 + x1) / 2.0f, y0 + 23.0f, texto);
+    desenhaTextoCentralizado(FONTE_TITULO, (x0 + x1) / 2.0f,
+                             (y0 + y1) / 2.0f - 9.0f, texto);
 }
 
 static void desenhaMira(void)
@@ -4249,6 +4349,9 @@ static const char *nomeDoItem(int tipo)
         case TOCHA:         return "TOCHA";
         case NEVE:          return "NEVE";
         case VIDRO:         return "VIDRO";
+        case VIDRO_AZUL:    return "VIDRO AZUL";
+        case TRONCO_CEREJEIRA: return "TRONCO DE CEREJEIRA";
+        case FOLHA_CEREJEIRA: return "FOLHAS DE CEREJEIRA";
         case MACA:          return "MACA";
         case PICARETA:      return "PICARETA";
         case ESPADA:        return "ESPADA";
@@ -4264,8 +4367,8 @@ static void desenhaCoracoesVida(void)
     const float larguraCoracao = 24.0f;
     const float alturaCoracao = 26.0f;
     const float espacamento = 1.0f;
-    const float larguraBarra = NUM_ITENS * 58.0f +
-                               (NUM_ITENS - 1) * 6.0f + 24.0f;
+    const float larguraBarra = NUM_ITENS * 48.0f +
+                               (NUM_ITENS - 1) * 4.0f + 24.0f;
 #if DEMO_UI_FIXED_BAR
     const float barraX0 = DEMO_UI_FIXED_BAR_X;
 #else
@@ -4298,8 +4401,8 @@ static void desenhaIconesFome(void)
     const float larguraIcone = 24.0f;
     const float alturaIcone = 26.0f;
     const float espacamento = 1.0f;
-    const float larguraBarra = NUM_ITENS * 58.0f +
-                               (NUM_ITENS - 1) * 6.0f + 24.0f;
+    const float larguraBarra = NUM_ITENS * 48.0f +
+                               (NUM_ITENS - 1) * 4.0f + 24.0f;
     const float larguraTotal = 10.0f * larguraIcone + 9.0f * espacamento;
 #if DEMO_UI_FIXED_BAR
     const float barraX0 = DEMO_UI_FIXED_BAR_X;
@@ -4327,7 +4430,7 @@ static void desenhaIconesFome(void)
 
 static void desenhaBarraItens(void)
 {
-    float lado = 58.0f, espaco = 6.0f;
+    float lado = 48.0f, espaco = 4.0f;
     float largura = NUM_ITENS * lado + (NUM_ITENS - 1) * espaco + 24.0f;
 #if DEMO_UI_FIXED_BAR
     /* Defeito intencional: a barra fica presa à posição da janela inicial. */
@@ -4755,39 +4858,122 @@ static void desenhaInstrucoes(void)
 
 }
 
+/* Retratos pequenos, desenhados em pixels para combinar com a HUD. */
+static void desenhaIconeObjetivo(int tipo, float x, float y, float lado)
+{
+    float p = lado / 8.0f;
+    if (tipo == 0) glColor3f(0.33f, 0.62f, 0.30f);       /* zumbi */
+    else if (tipo == 1) glColor3f(0.34f, 0.80f, 0.26f);  /* slime */
+    else glColor3f(0.78f, 0.80f, 0.77f);                 /* esqueleto */
+    retangulo(x, y, x + lado, y + lado);
+    if (tipo == 1) glColor3f(0.08f, 0.30f, 0.07f);
+    else glColor3f(0.08f, 0.09f, 0.08f);
+    retangulo(x + p, y + 4*p, x + 3*p, y + 6*p);
+    retangulo(x + 5*p, y + 4*p, x + 7*p, y + 6*p);
+    if (tipo == 0) retangulo(x + 3*p, y + p, x + 5*p, y + 3*p);
+    else if (tipo == 1) retangulo(x + 3*p, y + 2*p, x + 5*p, y + 3*p);
+    else retangulo(x + 2*p, y + p, x + 6*p, y + 2*p);
+}
+
+static void desenhaPainelObjetivo(void)
+{
+    const int vertical = larguraJanela < 220;
+    float largura = fminf(vertical ? 132.0f : 264.0f,
+                          fmaxf(1.0f, larguraJanela - 16.0f));
+    float altura = vertical ? 132.0f : 70.0f;
+    float x = larguraJanela - largura - 8.0f;
+    float topo = alturaJanela - 8.0f;
+    int i;
+
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(0.03f, 0.05f, 0.08f, 0.84f);
+    retangulo(x, topo - altura, x + largura, topo);
+    glDisable(GL_BLEND);
+    glColor3f(1.0f, 0.86f, 0.30f);
+    escreve(GLUT_BITMAP_HELVETICA_12, x + 10.0f, topo - 17.0f, "Objetivos");
+
+    for (i = 0; i < 3; i++) {
+        char contagem[8];
+        int quantidade = progressoCombate[i];
+        float itemX = vertical ? x + 10.0f : x + 10.0f + i * ((largura - 20.0f) / 3.0f);
+        float itemY = vertical ? topo - 50.0f - i * 28.0f : topo - 54.0f;
+        if (quantidade < 0) quantidade = 0;
+        if (quantidade > 3) quantidade = 3;
+        desenhaIconeObjetivo(i, itemX, itemY, 22.0f);
+        if (quantidade == 3) glColor3f(0.40f, 0.94f, 0.46f);
+        else glColor3f(0.95f, 0.96f, 0.98f);
+        snprintf(contagem, sizeof(contagem), "%d/3", quantidade);
+        escreve(FONTE, itemX + 27.0f, itemY + 3.0f, contagem);
+    }
+}
+
+/* O tempo e uma fracao do dia; normalizar tambem cobre a virada para 00:00. */
+static int minutosDoMundo(float tempo)
+{
+    float dia = tempo - floorf(tempo);
+    int minutos = (int)floorf(dia * 1440.0f);
+    return minutos < 0 ? 0 : (minutos > 1439 ? 1439 : minutos);
+}
+
 static void desenhaInformacoes(void)
 {
-    char texto[192];
+    char textos[4][96];
     const char *nomeBioma;
+    float larguraObjetivo = fminf(larguraJanela < 220 ? 132.0f : 264.0f,
+                                 fmaxf(1.0f, larguraJanela - 16.0f));
+    float disponivel = larguraJanela - larguraObjetivo - 24.0f;
+    float painelX = 8.0f, topo = alturaJanela - 8.0f, largura, altura;
+    float espacamento;
+    void *fonte;
+    int i, minutos = minutosDoMundo(tempoMundo);
     int biomaAtual = biomaProcedural((int)floorf(jogadorX),
                                      (int)floorf(jogadorZ));
-    float hora = tempoMundo * 24.0f;
 
     switch (biomaAtual) {
         case 1: nomeBioma = "Deserto"; break;
         case 2: nomeBioma = "Tundra"; break;
         case 3: nomeBioma = "Floresta"; break;
         case 4: nomeBioma = "Cerejeiras"; break;
-        default: nomeBioma = "Planicie"; break;
+        default: nomeBioma = "Planície"; break;
     }
 
     glDisable(GL_TEXTURE_2D);
 
-    sprintf(texto, "FPS: %d   Seed: %u   Bioma: %s   Hora: %05.2f   Posicao: (%.2f, %.2f, %.2f)",
-            fpsExibido, sementeMundo, nomeBioma, hora,
-            jogadorX, jogadorY, jogadorZ);
-    glColor3f(1.0f, 1.0f, 1.0f);
-    escreve(FONTE, 14.0f, alturaJanela - 28.0f, texto);
-
-    sprintf(texto, "Saturacao: %.0f / %.0f", saturacaoJogador,
-            SATURACAO_MAXIMA);
-    glColor3f(0.55f, 0.85f, 1.0f);
-    escreve(FONTE, 14.0f, alturaJanela - 52.0f, texto);
+    snprintf(textos[0], sizeof(textos[0]), "FPS: %d   Seed: %u", fpsExibido, sementeMundo);
+    snprintf(textos[1], sizeof(textos[1]), "Bioma: %s   Hora: %02d:%02d", nomeBioma, minutos / 60, minutos % 60);
+    snprintf(textos[2], sizeof(textos[2]), "Posição: (%.2f, %.2f, %.2f)", jogadorX, jogadorY, jogadorZ);
+    snprintf(textos[3], sizeof(textos[3]), "Saturação: %.0f / %.0f", saturacaoJogador, SATURACAO_MAXIMA);
+    /* Empilha os painéis quando não há largura suficiente lado a lado. */
+    if (disponivel < 280.0f) {
+        disponivel = larguraJanela - 16.0f;
+        topo -= (larguraJanela < 220 ? 132.0f : 70.0f) + 8.0f;
+    }
+    largura = fminf(350.0f, fmaxf(1.0f, disponivel));
+    fonte = FONTE;
+    for (i = 0; i < 4; i++)
+        if (larguraTexto(fonte, textos[i]) > largura - 20.0f) fonte = GLUT_BITMAP_HELVETICA_12;
+    espacamento = fonte == FONTE ? 22.0f : 17.0f;
+    altura = 32.0f + 4.0f * espacamento;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(0.03f, 0.05f, 0.08f, 0.84f);
+    retangulo(painelX, topo - altura, painelX + largura, topo);
+    glDisable(GL_BLEND);
+    glColor3f(1.0f, 0.86f, 0.30f);
+    escreve(GLUT_BITMAP_HELVETICA_12, painelX + 10.0f, topo - 17.0f, "Informações");
+    for (i = 0; i < 4; i++) {
+        if (i == 3) glColor3f(0.55f, 0.85f, 1.0f);
+        else glColor3f(1.0f, 1.0f, 1.0f);
+        escreve(fonte, painelX + 10.0f, topo - 24.0f - (i + 1) * espacamento, textos[i]);
+    }
+    desenhaPainelObjetivo();
 }
 
 void movimentoInterface(int x, int y)
 {
-    if (estadoJogo == ESTADO_MENU_PRINCIPAL ||
+    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_MENU_PRINCIPAL ||
         estadoJogo == ESTADO_PAUSADO ||
         estadoJogo == ESTADO_INSTRUCOES) {
         int i;
@@ -4802,6 +4988,33 @@ void movimentoInterface(int x, int y)
 
 void desenhaInterface(void)
 {
+    if (estadoJogo == ESTADO_MORTE) {
+        float painelW = fminf(520.0f, fmaxf(1.0f, larguraJanela - 24.0f));
+        float painelH = fminf(400.0f, fmaxf(1.0f, alturaJanela - 24.0f));
+        float painelX = (larguraJanela - painelW) / 2.0f;
+        float painelY = (alturaJanela - painelH) / 2.0f;
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0.0f, 0.0f, 0.0f, 0.50f);
+        retangulo(0, 0, larguraJanela, alturaJanela);
+        glColor4f(0.03f, 0.05f, 0.08f, 0.94f);
+        retangulo(painelX, painelY, painelX + painelW, painelY + painelH);
+        glDisable(GL_BLEND);
+        glColor3f(1.0f, 0.86f, 0.30f);
+        desenhaTextoCentralizado(FONTE_TITULO, larguraJanela / 2.0f,
+                                 painelY + painelH * 0.78f, "Você morreu!");
+        desenhaBotao(0, "Renascer");
+        desenhaBotao(1, "Sair");
+        return;
+    }
+    if (estadoJogo == ESTADO_VITORIA) {
+        glDisable(GL_TEXTURE_2D); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0.0f,0.0f,0.0f,0.72f); retangulo(0,0,larguraJanela,alturaJanela); glDisable(GL_BLEND);
+        glColor3f(1.0f,0.85f,0.45f);
+        desenhaTextoCentralizado(FONTE_TITULO, larguraJanela/2.0f, alturaJanela*0.62f, estadoJogo == ESTADO_MORTE ? "VOCE MORREU" : "VITORIA!");
+        desenhaTextoCentralizado(FONTE, larguraJanela/2.0f, alturaJanela*0.48f, estadoJogo == ESTADO_MORTE ? "ENTER: RENASCER" : "ENTER: CONTINUAR EXPLORANDO");
+        return;
+    }
     if (estadoJogo == ESTADO_JOGANDO) {
         desenhaMira();
         desenhaBarraItens();
@@ -4941,7 +5154,7 @@ void desenha(void)
     desenhaEntidades();
     desenhaAnimais();
     desenhaEfeitos();
-    if (modoCamera == TERCEIRA_PESSOA) {
+    if (modoCamera == TERCEIRA_PESSOA && !cameraMuitoProxima()) {
         desenhaJogador();
         desenhaNomeSteve();
     }

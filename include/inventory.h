@@ -8,7 +8,7 @@
 #define INVENTORY_SLOTS 36
 #endif
 #ifndef NUM_ITENS
-#define NUM_ITENS 13
+#define NUM_ITENS 18
 #endif
 
 #include "game_types.h"
