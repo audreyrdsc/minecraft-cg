@@ -8,7 +8,7 @@
 
 ![Demonstração da branch main: cenário, terreno procedural, construção e combate](midia/demo-mundo-procedural.webp)
 
-*A animação vem da branch `main` e não demonstra todas as funcionalidades atuais da `feature/final`. Ela não tem áudio.*
+*A animação não demonstra todas as funcionalidades atuais da `feature/final`. Ela não tem áudio.*
 
 Um cenário no estilo Minecraft feito em C com OpenGL no pipeline fixo, como material da disciplina de Computação Gráfica.
 
