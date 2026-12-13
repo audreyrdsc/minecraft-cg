@@ -18,7 +18,9 @@ int main(int argc, char **argv)
     glutInitWindowPosition(-2000, -2000);
     glutCreateWindow("Teste da tela de morte");
     glutHideWindow();
+#ifndef __APPLE__
     assert(glewInit() == GLEW_OK);
+#endif
     estadoJogo = ESTADO_JOGANDO;
     progressoCombate[0] = 2;
     teclas['w'] = 1;

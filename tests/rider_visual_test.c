@@ -13,7 +13,9 @@ int main(int argc, char **argv)
     glutInitDisplayMode(GLUT_RGBA | GLUT_DOUBLE | GLUT_DEPTH);
     glutInitWindowSize(800, 600);
     glutCreateWindow("Teste visual da montaria");
+#ifndef __APPLE__
     if (glewInit() != GLEW_OK) return 1;
+#endif
     larguraJanela = 800; alturaJanela = 600;
     glViewport(0, 0, 800, 600);
     aplicaProjecao();

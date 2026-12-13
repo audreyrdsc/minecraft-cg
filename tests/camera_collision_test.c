@@ -51,5 +51,33 @@ int main(void)
     assert(x > 0.0f && espacoCameraLivre(x, y, z));
     modoCamera = PRIMEIRA_PESSOA; posicaoDoOlho(&x, &y, &z);
     assert(x == jogadorX && z == jogadorZ && fabsf(y - (jogadorY + ALTURA_OLHOS)) < 0.001f);
+    /* Rosa: movimento no mundo tem precedencia sobre o olhar. */
+    {
+        const float casos[][4] = {{0,-1,0,1}, {1,0,1,0}, {0,1,0,-1}, {-1,0,-1,0},
+                                  {1,-1,0.7071068f,0.7071068f}, {-1,1,-0.7071068f,-0.7071068f},
+                                  {1,1,0.7071068f,-0.7071068f}, {-1,-1,-0.7071068f,0.7071068f}};
+        float rx, ry, antesX, antesZ;
+        for (i = 0; i < 8; i++) {
+            direcaoRosa(casos[i][0], casos[i][1], 180, &rx, &ry);
+            assert(fabsf(rx - casos[i][2]) < 0.0001f && fabsf(ry - casos[i][3]) < 0.0001f);
+        }
+        direcaoRosa(0, 0, 90, &rx, &ry); assert(rx > 0.999f && fabsf(ry) < 0.0001f);
+        direcaoRosa(0, 0, 180, &rx, &ry); assert(fabsf(rx) < 0.0001f && ry < -0.999f);
+        memset(mundo, 0, sizeof(mundo));
+        jogadorX = 10.7f; jogadorY = 3.0f; jogadorZ = 10.5f;
+        mundo[11][3][10] = mundo[11][4][10] = PEDRA;
+        antesX = jogadorX; antesZ = jogadorZ;
+        moveJogador(0.4f, 0, 0.4f);
+        atualizaDirecaoRosa(antesX, antesZ);
+        direcaoRosa(deslocamentoRosaX, deslocamentoRosaZ, 0, &rx, &ry);
+        assert(fabsf(rx) < 0.0001f && ry < -0.999f); /* desliza para sul na parede */
+        mundo[11][3][11] = mundo[11][4][11] = PEDRA;
+        antesX = jogadorX; antesZ = jogadorZ;
+        moveJogador(0.4f, 0, 0); /* totalmente bloqueado */
+        atualizaDirecaoRosa(antesX, antesZ);
+        assert(fabsf(deslocamentoRosaX) < 0.0001f && fabsf(deslocamentoRosaZ) < 0.0001f);
+        direcaoRosa(deslocamentoRosaX, deslocamentoRosaZ, 270, &rx, &ry);
+        assert(rx < -0.999f && fabsf(ry) < 0.0001f); /* parado: olhar a oeste */
+    }
     puts("camera_collision_test: OK"); return 0;
 }

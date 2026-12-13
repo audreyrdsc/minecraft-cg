@@ -1,472 +1,337 @@
-#ifdef _WIN32
-#include <windows.h>
-#include <mmsystem.h>
-#endif
+#define MINIAUDIO_IMPLEMENTATION
+#include "../miniaudio.h"
+#include "../include/audio.h"
+#include "../include/blocks.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
-#include "../include/audio.h"
-#include "../include/blocks.h"
-
-static float tempoProximoPasso = 0.0f;
-static int estavaNaAgua = 0;
-static int musicaNoiteTocando = 0;
-static int musicaNoiteDisponivel = 0;
-static int latidosPendentes = 0;
-static int latidoDisponivel = 0;
-static int latidoTocando = 0;
-static int indiceGalope = -1;
-static int fogoZumbiTocando = 0;
 #ifdef _WIN32
+#include <windows.h>
+#include <wchar.h>
+#endif
+
+/* Uma instancia por voz permite repetir um efeito sem interromper o anterior. */
+#define VOZES_POR_EFEITO 4
+#define MUSICA_VOLUME_MAXIMO 0.35f
+#define MUSICA_FADE_SEGUNDOS 60.0f
+#define MUSICA_DIA_VOLUME 0.20f
 typedef struct {
-    char alias[32];
-    HWAVEOUT saida;
-    WAVEHDR buffer;
-    unsigned char *dados;
+    const char *alias;
+    const char *arquivo;
+    ma_sound vozes[VOZES_POR_EFEITO];
+    int quantidade;
+    unsigned int proxima;
 } EfeitoAudio;
-#define MAX_EFEITOS_AUDIO 24
-static EfeitoAudio efeitosAudio[MAX_EFEITOS_AUDIO];
-static int numeroEfeitosAudio = 0;
+
+static EfeitoAudio efeitos[] = {
+    {"sndHurt", "assets/audio/classic_hurt.wav"},
+    {"sndEat", "assets/audio/comer.wav"},
+    {"sndBlockCollect", "assets/audio/bloco.wav"},
+    {"sndDamage", "assets/audio/damage.wav"},
+    {"sndWalk", "assets/audio/walking.wav"},
+    {"sndWalkOther", "assets/audio/walking-other.wav"},
+    {"sndGlass", "assets/audio/glass-break.wav"},
+    {"sndWater", "assets/audio/water-splash.wav"},
+    {"sndZombie", "assets/audio/zombie.wav"},
+    {"sndZombieHit", "assets/audio/zombie-hit.wav"},
+    {"sndZombieDeath", "assets/audio/zombie-death.wav"},
+    {"sndHorse", "assets/audio/horse-armor.wav"},
+    {"sndHorseAngry", "assets/audio/horse-angry.wav"},
+    {"sndPig", "assets/audio/pig-proximo.wav"},
+    {"sndDog", "assets/audio/dog-bark-double.wav"},
+    {"sndGallop1", "assets/audio/horse-gallop1.wav"},
+    {"sndGallop2", "assets/audio/horse-gallop2.wav"},
+    {"sndGallop3", "assets/audio/horse-gallop3.wav"},
+    {"sndGallop4", "assets/audio/horse-gallop4.wav"},
+    {"sndZombieFire", "assets/audio/zombie-fire.wav"},
+    {"sndArrow", "assets/audio/flecha-disparo.wav"},
+    {"sndArrowImpact", "assets/audio/flecha-impacto.wav"}
+};
+/* Cada variante possui seu proprio conjunto de vozes para permitir sobreposicao. */
+#define GRUPO(p) {{{NULL, "assets/audio/main/" p ".wav"}, {NULL, "assets/audio/main/" p "_2.wav"}, {NULL, "assets/audio/main/" p "_3.wav"}}, -1}
+typedef struct { EfeitoAudio variantes[3]; int ultima; } GrupoVariantes;
+static GrupoVariantes grupos[] = {
+    GRUPO("passo_grama"), GRUPO("passo_pedra"), GRUPO("passo_madeira"), GRUPO("passo_areia"), GRUPO("passo_neve"), GRUPO("passo_vidro"),
+    GRUPO("quebrar"), GRUPO("quebrar_pedra"), GRUPO("quebrar_madeira"), GRUPO("quebrar_areia"), GRUPO("quebrar_neve"), GRUPO("quebrar_vidro"),
+    GRUPO("colocar"), GRUPO("colocar_pedra"), GRUPO("colocar_madeira"), GRUPO("colocar_areia"), GRUPO("colocar_neve"), GRUPO("colocar_vidro"),
+    GRUPO("pular"), GRUPO("coletar")
+};
+#define NUM_GRUPOS (sizeof(grupos) / sizeof(grupos[0]))
+static unsigned int sorteioAudio = 0x12345678u;
+#define NUM_EFEITOS (sizeof(efeitos) / sizeof(efeitos[0]))
+static ma_engine motor;
+static ma_sound musica, musicaDia, aguaAmbiente;
+static int musicaDiaDisponivel, musicaDiaTocando, aguaAmbienteDisponivel, aguaAmbienteTocando;
+static int motorDisponivel, musicaNoiteDisponivel, musicaNoiteTocando;
+static int limpezaRegistrada;
+static float tempoProximoPasso;
+static int estavaNaAgua, latidosPendentes, latidoDisponivel, latidoTocando;
+static int indiceGalope = -1, fogoZumbiTocando;
 
 static EfeitoAudio *buscaEfeito(const char *alias)
 {
-    int i;
-    for (i = 0; i < numeroEfeitosAudio; i++)
-        if (strcmp(efeitosAudio[i].alias, alias) == 0) return &efeitosAudio[i];
+    size_t i;
+    for (i = 0; i < NUM_EFEITOS; i++)
+        if (strcmp(efeitos[i].alias, alias) == 0) return &efeitos[i];
     return NULL;
 }
 
-static void encerraEfeitosAudio(void)
-{
-    int i;
-    for (i = 0; i < numeroEfeitosAudio; i++) {
-        EfeitoAudio *efeito = &efeitosAudio[i];
-        waveOutReset(efeito->saida);
-        waveOutUnprepareHeader(efeito->saida, &efeito->buffer, sizeof(efeito->buffer));
-        waveOutClose(efeito->saida);
-        free(efeito->dados);
-    }
-    numeroEfeitosAudio = 0;
-}
-
-/* O ganho e aplicado apenas as amostras da musica, nunca ao dispositivo. */
-#define MUSICA_NUM_BUFFERS 4
-#define MUSICA_BUFFER_BYTES 8192
-#define MUSICA_VOLUME_MAXIMO 0.35f
-#define MUSICA_FADE_SEGUNDOS 60.0f
-static HWAVEOUT musicaSaida = NULL;
-static WAVEHDR musicaBuffers[MUSICA_NUM_BUFFERS];
-static short musicaAmostras[MUSICA_NUM_BUFFERS][MUSICA_BUFFER_BYTES / 2];
-static HMMIO musicaArquivo = NULL;
-static LONG musicaInicioDados = 0;
-static DWORD musicaTamanho = 0;
-static int musicaBuffersPreparados = 0;
-static HANDLE musicaThreadHandle = NULL;
-static volatile LONG musicaThreadEncerrar = 0;
-static volatile LONG musicaThreadAtiva = 0;
-static volatile LONG musicaGanho = 0;
-
-static DWORD WINAPI processaMusicaNoite(LPVOID parametro)
-{
-    DWORD posicao = 0;
-    int enfileirado[MUSICA_NUM_BUFFERS] = {0};
-    int estavaAtiva = 0;
-    int i;
-    (void)parametro;
-    while (InterlockedCompareExchange(&musicaThreadEncerrar, 0, 0) == 0) {
-        int ativa = InterlockedCompareExchange(&musicaThreadAtiva, 0, 0) != 0;
-        if (ativa) {
-            estavaAtiva = 1;
-            for (i = 0; i < MUSICA_NUM_BUFFERS; i++) {
-                WAVEHDR *buffer = &musicaBuffers[i];
-                if (!enfileirado[i] || (buffer->dwFlags & WHDR_DONE)) {
-                    LONG ganho = InterlockedCompareExchange(&musicaGanho, 0, 0);
-                    unsigned j, preenchido = 0;
-                    unsigned char *destino = (unsigned char *)musicaAmostras[i];
-                    while (preenchido < MUSICA_BUFFER_BYTES) {
-                        DWORD restante = musicaTamanho - posicao;
-                        DWORD necessario = MUSICA_BUFFER_BYTES - preenchido;
-                        LONG lidos;
-                        if (!restante) { mmioSeek(musicaArquivo, musicaInicioDados, SEEK_SET); posicao = 0; restante = musicaTamanho; }
-                        if (necessario > restante) necessario = restante;
-                        lidos = mmioRead(musicaArquivo, (HPSTR)(destino + preenchido), (LONG)necessario);
-                        if (lidos <= 0) { memset(destino + preenchido, 0, MUSICA_BUFFER_BYTES - preenchido); break; }
-                        preenchido += (unsigned)lidos; posicao += (DWORD)lidos;
-                    }
-                    for (j = 0; j < MUSICA_BUFFER_BYTES / 2; j++)
-                        musicaAmostras[i][j] = (short)((musicaAmostras[i][j] * ganho) / 32768);
-                    if (waveOutWrite(musicaSaida, buffer, sizeof(*buffer)) == MMSYSERR_NOERROR)
-                        enfileirado[i] = 1;
-                }
-            }
-        } else if (estavaAtiva) {
-            waveOutReset(musicaSaida);
-            memset(enfileirado, 0, sizeof(enfileirado));
-            posicao = 0;
-            mmioSeek(musicaArquivo, musicaInicioDados, SEEK_SET);
-            estavaAtiva = 0;
-        }
-        Sleep(10);
-    }
-    waveOutReset(musicaSaida);
-    return 0;
-}
-
-static void encerraMusicaNoite(void)
-{
-    int i;
-    if (musicaThreadHandle) {
-        InterlockedExchange(&musicaThreadEncerrar, 1);
-        WaitForSingleObject(musicaThreadHandle, INFINITE);
-        CloseHandle(musicaThreadHandle);
-        musicaThreadHandle = NULL;
-    }
-    if (musicaSaida) {
-        waveOutReset(musicaSaida);
-        for (i = 0; i < musicaBuffersPreparados; i++)
-            waveOutUnprepareHeader(musicaSaida, &musicaBuffers[i], sizeof(musicaBuffers[i]));
-        waveOutClose(musicaSaida);
-    }
-    musicaSaida = NULL;
-    musicaBuffersPreparados = 0;
-    if (musicaArquivo) mmioClose(musicaArquivo, 0);
-    musicaArquivo = NULL;
-    musicaNoiteDisponivel = 0;
-    musicaNoiteTocando = 0;
-}
-
-static int inicializaMusicaNoite(void)
-{
-    wchar_t caminho[MAX_PATH];
-    wchar_t *barra;
-    DWORD tamanho = GetModuleFileNameW(NULL, caminho, MAX_PATH);
-    HMMIO arquivo;
-    MMCKINFO riff = {0}, formato = {0}, dados = {0};
-    WAVEFORMATEX wave = {0};
-    MMRESULT erro;
-    int i;
-
-    if (!tamanho || tamanho >= MAX_PATH) return 0;
-    barra = wcsrchr(caminho, L'\\');
-    if (!barra) return 0;
-    *(barra + 1) = L'\0';
-    if (wcslen(caminho) + wcslen(L"assets\\audio\\night.wav") >= MAX_PATH)
-        return 0;
-    wcscat(caminho, L"assets\\audio\\night.wav");
-    arquivo = mmioOpenW(caminho, NULL, MMIO_READ | MMIO_ALLOCBUF);
-    if (!arquivo) return 0;
-    riff.fccType = mmioFOURCC('W', 'A', 'V', 'E');
-    formato.ckid = mmioFOURCC('f', 'm', 't', ' ');
-    dados.ckid = mmioFOURCC('d', 'a', 't', 'a');
-    if (mmioDescend(arquivo, &riff, NULL, MMIO_FINDRIFF) != 0 ||
-        mmioDescend(arquivo, &formato, &riff, MMIO_FINDCHUNK) != 0 ||
-        formato.cksize < 16 ||
-        mmioRead(arquivo, (HPSTR)&wave, 16) != 16 ||
-        wave.wFormatTag != WAVE_FORMAT_PCM || wave.wBitsPerSample != 16 ||
-        (wave.nChannels != 1 && wave.nChannels != 2) ||
-        wave.nBlockAlign != wave.nChannels * 2 ||
-        mmioAscend(arquivo, &formato, 0) != 0 ||
-        mmioDescend(arquivo, &dados, &riff, MMIO_FINDCHUNK) != 0 ||
-        dados.cksize == 0 || dados.cksize > 0x7fffffffUL ||
-        dados.cksize % wave.nBlockAlign != 0) {
-        mmioClose(arquivo, 0);
-        return 0;
-    }
-    musicaArquivo = arquivo;
-    musicaInicioDados = (LONG)dados.dwDataOffset;
-    musicaTamanho = dados.cksize;
-    erro = waveOutOpen(&musicaSaida, WAVE_MAPPER, &wave, 0, 0, CALLBACK_NULL);
-    if (erro != MMSYSERR_NOERROR) {
-        encerraMusicaNoite();
-        return 0;
-    }
-    memset(musicaBuffers, 0, sizeof(musicaBuffers));
-    for (i = 0; i < MUSICA_NUM_BUFFERS; i++) {
-        musicaBuffers[i].lpData = (LPSTR)musicaAmostras[i];
-        musicaBuffers[i].dwBufferLength = MUSICA_BUFFER_BYTES;
-        erro = waveOutPrepareHeader(musicaSaida, &musicaBuffers[i], sizeof(musicaBuffers[i]));
-        if (erro != MMSYSERR_NOERROR) {
-            encerraMusicaNoite();
-            return 0;
-        }
-        musicaBuffersPreparados++;
-    }
-    musicaThreadEncerrar = 0;
-    musicaThreadAtiva = 0;
-    musicaGanho = 0;
-    musicaThreadHandle = CreateThread(NULL, 0, processaMusicaNoite, NULL, 0, NULL);
-    if (!musicaThreadHandle) {
-        encerraMusicaNoite();
-        return 0;
-    }
-    atexit(encerraMusicaNoite);
-    return 1;
-}
-
-static void aplicaVolumeMusica(float volume)
-{
-    InterlockedExchange(&musicaGanho, (LONG)(volume * 32768.0f + 0.5f));
-}
-#endif
-
-static int abreSom(const char *arquivo, const char *alias)
+static ma_result abreArquivo(const char *arquivo, ma_uint32 flags, ma_sound *som)
 {
 #ifdef _WIN32
-    wchar_t caminho[MAX_PATH], relativo[MAX_PATH];
-    DWORD lidos = GetModuleFileNameW(NULL, caminho, MAX_PATH);
-    wchar_t *barra;
-    HMMIO entrada;
-    MMCKINFO riff = {0}, formato = {0}, dados = {0};
-    WAVEFORMATEX wave = {0};
-    EfeitoAudio *efeito;
-    if (!lidos || lidos >= MAX_PATH || numeroEfeitosAudio >= MAX_EFEITOS_AUDIO) return 0;
-    barra = wcsrchr(caminho, L'\\');
-    if (!barra) return 0;
-    *(barra + 1) = L'\0';
-    mbstowcs(relativo, arquivo, MAX_PATH - 1);
-    relativo[MAX_PATH - 1] = L'\0';
-    for (wchar_t *p = relativo; *p; p++)
-        if (*p == L'/') *p = L'\\';
-    if (wcslen(caminho) + wcslen(relativo) >= MAX_PATH) return 0;
-    wcscat(caminho, relativo);
-    entrada = mmioOpenW(caminho, NULL, MMIO_READ | MMIO_ALLOCBUF);
-    if (!entrada) return 0;
-    riff.fccType = mmioFOURCC('W', 'A', 'V', 'E');
-    formato.ckid = mmioFOURCC('f', 'm', 't', ' ');
-    dados.ckid = mmioFOURCC('d', 'a', 't', 'a');
-    if (mmioDescend(entrada, &riff, NULL, MMIO_FINDRIFF) != 0 ||
-        mmioDescend(entrada, &formato, &riff, MMIO_FINDCHUNK) != 0 ||
-        formato.cksize < 16 || mmioRead(entrada, (HPSTR)&wave, 16) != 16 ||
-        wave.wFormatTag != WAVE_FORMAT_PCM || wave.wBitsPerSample != 16 ||
-        (wave.nChannels != 1 && wave.nChannels != 2) ||
-        wave.nBlockAlign != wave.nChannels * 2 ||
-        mmioAscend(entrada, &formato, 0) != 0 ||
-        mmioDescend(entrada, &dados, &riff, MMIO_FINDCHUNK) != 0 ||
-        !dados.cksize || dados.cksize > 0x7fffffffUL ||
-        dados.cksize % wave.nBlockAlign != 0) {
-        mmioClose(entrada, 0); return 0;
+    wchar_t caminho[32768], relativo[512], *barra;
+    DWORD n = GetModuleFileNameW(NULL, caminho, (DWORD)(sizeof(caminho) / sizeof(caminho[0])));
+    int nr = MultiByteToWideChar(CP_UTF8, 0, arquivo, -1, relativo,
+                                 (int)(sizeof(relativo) / sizeof(relativo[0])));
+    if (n && n < sizeof(caminho) / sizeof(caminho[0]) && nr &&
+        (barra = wcsrchr(caminho, L'\\')) != NULL) {
+        size_t prefixo = (size_t)(barra + 1 - caminho);
+        if (prefixo + (size_t)nr <= sizeof(caminho) / sizeof(caminho[0])) {
+            memcpy(caminho + prefixo, relativo, (size_t)nr * sizeof(wchar_t));
+            if (ma_sound_init_from_file_w(&motor, caminho, flags, NULL, NULL, som) == MA_SUCCESS)
+                return MA_SUCCESS;
+        }
     }
-    efeito = &efeitosAudio[numeroEfeitosAudio];
-    memset(efeito, 0, sizeof(*efeito));
-    efeito->dados = (unsigned char *)malloc(dados.cksize);
-    if (!efeito->dados || mmioRead(entrada, (HPSTR)efeito->dados, (LONG)dados.cksize) != (LONG)dados.cksize) {
-        mmioClose(entrada, 0); free(efeito->dados); return 0;
-    }
-    mmioClose(entrada, 0);
-    if (waveOutOpen(&efeito->saida, WAVE_MAPPER, &wave, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-        free(efeito->dados); return 0;
-    }
-    efeito->buffer.lpData = (LPSTR)efeito->dados;
-    efeito->buffer.dwBufferLength = dados.cksize;
-    if (waveOutPrepareHeader(efeito->saida, &efeito->buffer, sizeof(efeito->buffer)) != MMSYSERR_NOERROR) {
-        waveOutClose(efeito->saida); free(efeito->dados); return 0;
-    }
-    snprintf(efeito->alias, sizeof(efeito->alias), "%s", alias);
-    numeroEfeitosAudio++;
-    return 1;
-#else
-    (void)arquivo;
-    (void)alias;
-    return 0;
 #endif
+    return ma_sound_init_from_file(&motor, arquivo, flags, NULL, NULL, som);
 }
 
-static void tocaSom(const char *alias)
+static void encerraAudio(void)
 {
-#ifdef _WIN32
-    EfeitoAudio *efeito = buscaEfeito(alias);
-    if (!efeito) return;
-    waveOutReset(efeito->saida);
-    waveOutWrite(efeito->saida, &efeito->buffer, sizeof(efeito->buffer));
-#else
-    (void)alias;
-#endif
+    size_t i;
+    if (!motorDisponivel) return;
+    if (musicaNoiteDisponivel) ma_sound_uninit(&musica);
+    musicaNoiteDisponivel = musicaNoiteTocando = 0;
+    for (i = 0; i < NUM_EFEITOS; i++) {
+        int j;
+        for (j = efeitos[i].quantidade - 1; j >= 0; j--)
+            ma_sound_uninit(&efeitos[i].vozes[j]);
+        efeitos[i].quantidade = 0;
+        efeitos[i].proxima = 0;
+    }
+    for (i = 0; i < NUM_GRUPOS; i++) {
+        int v, j;
+        for (v = 0; v < 3; v++) {
+            EfeitoAudio *e = &grupos[i].variantes[v];
+            for (j = e->quantidade - 1; j >= 0; j--) ma_sound_uninit(&e->vozes[j]);
+            e->quantidade = 0; e->proxima = 0;
+        }
+        grupos[i].ultima = -1;
+    }
+    if (musicaDiaDisponivel) ma_sound_uninit(&musicaDia);
+    if (aguaAmbienteDisponivel) ma_sound_uninit(&aguaAmbiente);
+    musicaDiaDisponivel = musicaDiaTocando = aguaAmbienteDisponivel = aguaAmbienteTocando = 0;
+    ma_engine_uninit(&motor);
+    motorDisponivel = 0;
+}
+
+static ma_sound *tocaEfeito(EfeitoAudio *efeito)
+{
+    unsigned int j, escolhida;
+    ma_sound *voz;
+    if (!motorDisponivel || !efeito || !efeito->quantidade) return NULL;
+    escolhida = efeito->proxima % (unsigned int)efeito->quantidade;
+    for (j = 0; j < (unsigned int)efeito->quantidade; j++) {
+        unsigned int indice = (escolhida + j) % (unsigned int)efeito->quantidade;
+        if (!ma_sound_is_playing(&efeito->vozes[indice])) { escolhida = indice; break; }
+    }
+    efeito->proxima = (escolhida + 1) % (unsigned int)efeito->quantidade;
+    voz = &efeito->vozes[escolhida];
+    ma_sound_stop(voz);
+    ma_sound_seek_to_pcm_frame(voz, 0);
+    return ma_sound_start(voz) == MA_SUCCESS ? voz : NULL;
+}
+
+static ma_sound *tocaSom(const char *alias) { return tocaEfeito(buscaEfeito(alias)); }
+static ma_sound *tocaGrupo(int indice)
+{
+    GrupoVariantes *g = &grupos[indice];
+    int disponiveis[3], n = 0, i, escolha;
+    for (i = 0; i < 3; i++) if (g->variantes[i].quantidade && i != g->ultima) disponiveis[n++] = i;
+    if (!n && g->ultima >= 0 && g->variantes[g->ultima].quantidade) disponiveis[n++] = g->ultima;
+    if (!n) return NULL;
+    sorteioAudio = sorteioAudio * 1664525u + 1013904223u;
+    escolha = disponiveis[(sorteioAudio >> 16) % (unsigned)n];
+    g->ultima = escolha;
+    return tocaEfeito(&g->variantes[escolha]);
+}
+static int materialAudio(int tipo)
+{
+    switch (tipo) {
+    case PEDRA: case MINERIO_CARVAO: case MINERIO_FERRO: case CRISTAL: return 1;
+    case TRONCO: case TRONCO_CEREJEIRA: return 2;
+    case AREIA: return 3;
+    case NEVE: return 4;
+    case VIDRO: case VIDRO_AZUL: return 5;
+    default: return 0;
+    }
+}
+static void carregaEfeito(EfeitoAudio *e)
+{
+    int j;
+    if (abreArquivo(e->arquivo, MA_SOUND_FLAG_NO_SPATIALIZATION, &e->vozes[0]) != MA_SUCCESS) {
+        fprintf(stderr, "Audio indisponivel: %s\n", e->arquivo); return;
+    }
+    e->quantidade = 1;
+    for (j = 1; j < VOZES_POR_EFEITO; j++) {
+        if (ma_sound_init_copy(&motor, &e->vozes[0], MA_SOUND_FLAG_NO_SPATIALIZATION, NULL, &e->vozes[j]) != MA_SUCCESS) break;
+        e->quantidade++;
+    }
+}
+
+static void paraEfeito(const char *alias)
+{
+    EfeitoAudio *e = buscaEfeito(alias);
+    int i;
+    if (e) for (i = 0; i < e->quantidade; i++) ma_sound_stop(&e->vozes[i]);
+}
+
+static int efeitoTocando(const char *alias)
+{
+    EfeitoAudio *e = buscaEfeito(alias);
+    int i;
+    if (e) for (i = 0; i < e->quantidade; i++)
+        if (ma_sound_is_playing(&e->vozes[i])) return 1;
+    return 0;
 }
 
 void inicializaAudio(void)
 {
-    tempoProximoPasso = 0.0f;
-    estavaNaAgua = 0;
-    musicaNoiteTocando = 0;
-    musicaNoiteDisponivel = 0;
-    latidosPendentes = 0;
-    latidoTocando = 0;
-    latidoDisponivel = 0;
-    indiceGalope = -1;
-    fogoZumbiTocando = 0;
-#ifdef _WIN32
-    encerraEfeitosAudio();
-    atexit(encerraEfeitosAudio);
-    abreSom("assets/audio/classic_hurt.wav", "sndHurt");
-    abreSom("assets/audio/comer.wav", "sndEat");
-    abreSom("assets/audio/bloco.wav", "sndBlockCollect");
-    abreSom("assets/audio/damage.wav", "sndDamage");
-    abreSom("assets/audio/walking.wav", "sndWalk");
-    if (!abreSom("assets/audio/walking-other.wav", "sndWalkOther"))
-        printf("Erro ao carregar o som de passos nas outras superficies.\n");
-    abreSom("assets/audio/glass-break.wav", "sndGlass");
-    abreSom("assets/audio/water-splash.wav", "sndWater");
-    abreSom("assets/audio/zombie.wav", "sndZombie");
-    abreSom("assets/audio/zombie-hit.wav", "sndZombieHit");
-    abreSom("assets/audio/zombie-death.wav", "sndZombieDeath");
-    if (!abreSom("assets/audio/horse-armor.wav", "sndHorse"))
-        printf("Erro ao carregar o som da montaria.\n");
-    if (!abreSom("assets/audio/horse-angry.wav", "sndHorseAngry"))
-        printf("Erro ao carregar o som de proximidade do cavalo.\n");
-    if (!abreSom("assets/audio/pig-proximo.wav", "sndPig"))
-        printf("Erro ao carregar o som de proximidade do porco.\n");
-    latidoDisponivel = abreSom("assets/audio/dog-bark-double.wav", "sndDog");
-    if (!latidoDisponivel) printf("Erro ao carregar o latido do cachorro.\n");
-    abreSom("assets/audio/horse-gallop1.wav", "sndGallop1");
-    abreSom("assets/audio/horse-gallop2.wav", "sndGallop2");
-    abreSom("assets/audio/horse-gallop3.wav", "sndGallop3");
-    abreSom("assets/audio/horse-gallop4.wav", "sndGallop4");
-    if (!abreSom("assets/audio/zombie-fire.wav", "sndZombieFire"))
-        printf("Erro ao carregar o som do zumbi queimando.\n");
-    abreSom("assets/audio/flecha-disparo.wav", "sndArrow");
-    abreSom("assets/audio/flecha-impacto.wav", "sndArrowImpact");
-    musicaNoiteDisponivel = inicializaMusicaNoite();
-    if (musicaNoiteDisponivel) {
-        printf("Musica noturna carregada.\n");
-    } else {
-        printf("Erro ao inicializar musica noturna em assets/audio/night.wav.\n");
-    }
-    fflush(stdout);
+    ma_engine_config config = ma_engine_config_init();
+    size_t i;
+    encerraAudio();
+    tempoProximoPasso = 0.0f; estavaNaAgua = 0;
+    latidosPendentes = latidoDisponivel = latidoTocando = 0;
+    indiceGalope = -1; fogoZumbiTocando = 0;
+#ifdef MCG_AUDIO_TESTE_SEM_DISPOSITIVO
+    config.noDevice = MA_TRUE;
+    config.channels = 2;
+    config.sampleRate = 48000;
 #endif
+    if (ma_engine_init(&config, &motor) != MA_SUCCESS) {
+        fprintf(stderr, "Nao foi possivel inicializar audio; o jogo continuara sem som.\n");
+        return;
+    }
+    motorDisponivel = 1;
+    if (!limpezaRegistrada) { atexit(encerraAudio); limpezaRegistrada = 1; }
+    for (i = 0; i < NUM_EFEITOS; i++) carregaEfeito(&efeitos[i]);
+    for (i = 0; i < NUM_GRUPOS; i++) {
+        int v;
+        grupos[i].ultima = -1;
+        for (v = 0; v < 3; v++) carregaEfeito(&grupos[i].variantes[v]);
+    }
+    latidoDisponivel = buscaEfeito("sndDog")->quantidade > 0;
+    if (abreArquivo("assets/audio/night.wav", MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION,
+                    &musica) == MA_SUCCESS) {
+        musicaNoiteDisponivel = 1;
+        ma_sound_set_looping(&musica, MA_TRUE);
+        ma_sound_set_volume(&musica, 0.0f);
+    } else fprintf(stderr, "Musica noturna indisponivel.\n");
+    if (abreArquivo("assets/audio/main/dia.wav", MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION, &musicaDia) == MA_SUCCESS) {
+        musicaDiaDisponivel = 1; ma_sound_set_looping(&musicaDia, MA_TRUE); ma_sound_set_volume(&musicaDia, 0);
+    } else fprintf(stderr, "Musica diurna indisponivel.\n");
+    if (abreArquivo("assets/audio/main/agua.wav", MA_SOUND_FLAG_STREAM, &aguaAmbiente) == MA_SUCCESS) {
+        aguaAmbienteDisponivel = 1; ma_sound_set_looping(&aguaAmbiente, MA_TRUE);
+        ma_sound_set_volume(&aguaAmbiente, 0.64f); ma_sound_set_min_distance(&aguaAmbiente, 2.5f);
+        ma_sound_set_max_distance(&aguaAmbiente, 25.0f); ma_sound_set_rolloff(&aguaAmbiente, 0.85f);
+    } else fprintf(stderr, "Agua ambiente indisponivel.\n");
 }
 
 void audioQuebra(void) { tocaSom("sndDamage"); }
-void audioQuebraBloco(int tipo)
-{
-    if (tipo == VIDRO || tipo == VIDRO_AZUL)
-        tocaSom("sndGlass");
-    else               tocaSom("sndDamage");
-}
-void audioColeta(void) { tocaSom("sndBlockCollect"); }
-void audioDano(void)
-{
-    tocaSom("sndHurt");
-}
+void audioQuebraBloco(int tipo) { if (!tocaGrupo(6 + materialAudio(tipo))) tocaSom(tipo == VIDRO || tipo == VIDRO_AZUL ? "sndGlass" : "sndDamage"); }
+void audioColocaBloco(int tipo) { tocaGrupo(12 + materialAudio(tipo)); }
+void audioPular(void) { tocaGrupo(18); }
+void audioAterrissa(int tipo) { tocaGrupo(materialAudio(tipo)); }
+void audioColeta(void) { if (!tocaGrupo(19)) tocaSom("sndBlockCollect"); }
+void audioDano(void) { tocaSom("sndHurt"); }
 void audioAtaque(void) { tocaSom("sndDamage"); }
 void audioFlechaDisparo(void) { tocaSom("sndArrow"); }
 void audioFlechaImpacto(void) { tocaSom("sndArrowImpact"); }
 void audioZumbiAtingido(void) { tocaSom("sndZombieHit"); }
-void audioZumbiMorreu(void)
-{
-    tocaSom("sndZombieDeath");
-}
+void audioZumbiMorreu(void) { tocaSom("sndZombieDeath"); }
 void audioComer(void) { tocaSom("sndEat"); }
-
-static int usaSomPassoGrama(int tipo)
-{
-    return tipo == GRAMA || tipo == PEDRA || tipo == TERRA || tipo == AREIA || tipo == NEVE ||
-           tipo == TRONCO || tipo == TRONCO_CEREJEIRA;
-}
 
 void audioAtualizaPassos(float dt, int andando, int blocoApoio)
 {
-    if (!andando) {
-        tempoProximoPasso = 0.0f;
-        return;
-    }
+    if (!andando) { tempoProximoPasso = 0.0f; return; }
     tempoProximoPasso -= dt;
     if (tempoProximoPasso <= 0.0f) {
-        int somGrama = usaSomPassoGrama(blocoApoio);
-        tocaSom(somGrama ? "sndWalk" : "sndWalkOther");
-        /* O novo passo de grama tem cerca de 0,5 s; nao corta seu final. */
-        tempoProximoPasso = somGrama ? 0.50f : 0.38f;
+        if (!tocaGrupo(materialAudio(blocoApoio))) tocaSom("sndWalk");
+        tempoProximoPasso = 0.50f;
     }
 }
-
+void audioAtualizaAguaAmbiente(int ativo, float x, float y, float z, float dx, float dy, float dz,
+                              int temAgua, float ax, float ay, float az)
+{
+    if (!motorDisponivel || !aguaAmbienteDisponivel) return;
+    ma_engine_listener_set_position(&motor, 0, x, y, z);
+    ma_engine_listener_set_direction(&motor, 0, dx, dy, dz);
+    if (ativo && temAgua) {
+        ma_sound_set_position(&aguaAmbiente, ax, ay, az);
+        if (!aguaAmbienteTocando) aguaAmbienteTocando = ma_sound_start(&aguaAmbiente) == MA_SUCCESS;
+    } else if (aguaAmbienteTocando) { ma_sound_stop(&aguaAmbiente); aguaAmbienteTocando = 0; }
+}
 void audioAtualizaAgua(int dentroDaAgua)
 {
-    if (dentroDaAgua && !estavaNaAgua)
-        tocaSom("sndWater");
+    if (dentroDaAgua && !estavaNaAgua) tocaSom("sndWater");
     estavaNaAgua = dentroDaAgua ? 1 : 0;
 }
-
 void audioAtualizaNoite(float tempoMundo, float duracaoDia)
 {
-#ifdef _WIN32
     int noite = tempoMundo < 0.25f || tempoMundo >= 0.75f;
-    float intensidade = 1.0f;
-    if (!musicaNoiteDisponivel) return;
-    if (noite && tempoMundo < 0.25f && duracaoDia > 0.0f) {
-        intensidade = (0.25f - tempoMundo) * duracaoDia / MUSICA_FADE_SEGUNDOS;
+    float intensidade = 0.0f;
+    if (noite) {
+        if (duracaoDia <= 0.0f) intensidade = 1.0f;
+        else if (tempoMundo < 0.25f) intensidade = (0.25f - tempoMundo) * duracaoDia / MUSICA_FADE_SEGUNDOS;
+        else intensidade = (tempoMundo - 0.75f) * duracaoDia / 30.0f;
         if (intensidade > 1.0f) intensidade = 1.0f;
         if (intensidade < 0.0f) intensidade = 0.0f;
     }
-    aplicaVolumeMusica(noite ? MUSICA_VOLUME_MAXIMO * intensidade : 0.0f);
-    InterlockedExchange(&musicaThreadAtiva, noite);
-    musicaNoiteTocando = noite;
-#else
-    (void)tempoMundo;
-    (void)duracaoDia;
-#endif
+    if (musicaNoiteDisponivel) {
+        ma_sound_set_volume(&musica, MUSICA_VOLUME_MAXIMO * intensidade);
+        if (noite && !musicaNoiteTocando) {
+            ma_sound_seek_to_pcm_frame(&musica, 0);
+            musicaNoiteTocando = ma_sound_start(&musica) == MA_SUCCESS;
+        } else if (!noite && musicaNoiteTocando) { ma_sound_stop(&musica); musicaNoiteTocando = 0; }
+    }
+    if (musicaDiaDisponivel) {
+        ma_sound_set_volume(&musicaDia, MUSICA_DIA_VOLUME * (1.0f - intensidade));
+        if (!musicaDiaTocando) musicaDiaTocando = ma_sound_start(&musicaDia) == MA_SUCCESS;
+    }
 }
-
 void audioSpawnZumbi(void) { tocaSom("sndZombie"); }
 void audioMontaria(void) { tocaSom("sndHorse"); }
 void audioCavaloProximo(void) { tocaSom("sndHorseAngry"); }
 void audioPorcoProximo(void) { tocaSom("sndPig"); }
-
 void audioAtualizaFogoZumbi(int queimando)
 {
-#ifdef _WIN32
-    EfeitoAudio *fogo = buscaEfeito("sndZombieFire");
-    if (!fogo) return;
-    if (!queimando) {
-        if (fogoZumbiTocando) waveOutReset(fogo->saida);
-        fogoZumbiTocando = 0;
-    } else if (!fogoZumbiTocando || (fogo->buffer.dwFlags & WHDR_DONE)) {
-        tocaSom("sndZombieFire");
-        fogoZumbiTocando = 1;
-    }
-#else
-    (void)queimando;
-#endif
+    if (!queimando) { paraEfeito("sndZombieFire"); fogoZumbiTocando = 0; }
+    else if (!efeitoTocando("sndZombieFire"))
+        fogoZumbiTocando = tocaSom("sndZombieFire") != NULL;
 }
-
 void audioAtualizaGalope(int andando)
 {
-#ifdef _WIN32
     static const char *nomes[] = {"sndGallop1", "sndGallop2", "sndGallop3", "sndGallop4"};
-    EfeitoAudio *atual = indiceGalope >= 0 ? buscaEfeito(nomes[indiceGalope]) : NULL;
     if (!andando) {
-        if (atual) waveOutReset(atual->saida);
-        indiceGalope = -1;
-        return;
+        if (indiceGalope >= 0) paraEfeito(nomes[indiceGalope]);
+        indiceGalope = -1; return;
     }
-    if (!atual || (atual->buffer.dwFlags & WHDR_DONE)) {
+    if (!motorDisponivel) return;
+    if (indiceGalope < 0 || !efeitoTocando(nomes[indiceGalope])) {
         indiceGalope = (indiceGalope + 1) % 4;
         tocaSom(nomes[indiceGalope]);
     }
-#else
-    (void)andando;
-#endif
 }
-
-/* Cada arquivo contem dois latidos consecutivos. Alertas simultaneos entram
-   numa fila para que o proximo inimigo nao interrompa a dupla anterior. */
 void audioAlertaCachorro(void)
 {
     if (latidoDisponivel && latidosPendentes < 32) latidosPendentes++;
     audioAtualizaLatidos();
 }
-
 void audioAtualizaLatidos(void)
 {
-#ifdef _WIN32
-    if (latidoTocando) {
-        EfeitoAudio *latido = buscaEfeito("sndDog");
-        if (!latido || (latido->buffer.dwFlags & WHDR_DONE))
-            latidoTocando = 0;
-    }
+    if (latidoTocando && !efeitoTocando("sndDog")) latidoTocando = 0;
     if (!latidoTocando && latidosPendentes > 0) {
         latidosPendentes--;
-        tocaSom("sndDog");
-        latidoTocando = 1;
+        latidoTocando = tocaSom("sndDog") != NULL;
     }
-#endif
 }

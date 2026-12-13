@@ -36,7 +36,7 @@ int blocoSolido(int x, int y, int z)
 {
     int tipo;
     if (!dentroDoMundo(x, y, z)) return 1;
-    tipo = mundo[x][y][z];
+    tipo = blocoNoMundo(x, y, z);
     return tipo != VAZIO && tipo != AGUA;
 }
 

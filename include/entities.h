@@ -20,7 +20,14 @@ void atualizaEntidades(float dt);
 void desenhaEntidades(void);
 int atacaInimigo(void);
 int salvaEstadoEntidades(FILE *arquivo);
+size_t tamanhoEstadoEntidades(void);
+size_t tamanhoEstadoAnimais(void);
 int carregaEstadoEntidades(FILE *arquivo);
+typedef struct EstadoEntidadesLido EstadoEntidadesLido;
+/* Le inteiramente sem alterar entidades ativas; aplicar nao faz I/O. */
+EstadoEntidadesLido *leEstadoEntidades(FILE *arquivo, int incluiAnimais);
+void aplicaEstadoEntidades(const EstadoEntidadesLido *estado);
+void liberaEstadoEntidades(EstadoEntidadesLido *estado);
 void atualizaAnimais(float dt);
 void desenhaAnimais(void);
 int alternaMontaria(void);

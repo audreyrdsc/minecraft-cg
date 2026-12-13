@@ -9,6 +9,9 @@ typedef struct {
     int sujo;
 } ChunkInfo;
 
+/* Divisao para baixo e coordenada local em [0, CHUNK_LADO), inclusive em x/z negativos. */
+int coordenadaChunk(int bloco);
+int coordenadaLocalChunk(int bloco);
 void inicializaChunks(void);
 void atualizaChunks(float jogadorX, float jogadorZ, float distanciaCarga);
 void invalidaCacheFaces(int x, int y, int z);

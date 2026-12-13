@@ -19,7 +19,9 @@ int main(int argc, char **argv)
     glutInitWindowSize(256, 256);
     glutInitWindowPosition(-2000, -2000);
     glutCreateWindow("Teste da maca 3D");
+#ifndef __APPLE__
     assert(glewInit() == GLEW_OK);
+#endif
     carregaAtlas();
     assert(texturaMaca3D && glIsTexture(texturaMaca3D));
     assert(pixelsMaca[3] == 0 && pixelsMaca[brilho + 3] == 255);

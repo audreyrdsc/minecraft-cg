@@ -294,7 +294,7 @@ static void ajustaAlturaNoTerreno(Zumbi *zumbi)
     int z = (int)floorf(zumbi->z);
     int y = (int)floorf(zumbi->y - 0.01f);
 
-    if (x < 0 || x >= LADO || z < 0 || z >= LADO) return;
+    if (!dentroDoMundo(x, 0, z)) return;
     if (y >= ALTURA_MUNDO) y = ALTURA_MUNDO - 1;
     while (y >= 0 && !blocoSolido(x, y, z)) y--;
     if (y >= 0) zumbi->y = y + 1.0f;
@@ -403,13 +403,13 @@ void iniciaEntidades(void)
 static int chaoSeguroAnimal(int x, int z)
 {
     int y;
-    if (x < 1 || x >= LADO - 1 || z < 1 || z >= LADO - 1) return -1;
+    if (!dentroDoMundo(x, 0, z)) return -1;
     for (y = ALTURA_MUNDO - 3; y >= 0; y--) {
-        int tipo = mundo[x][y][z];
+        int tipo = blocoNoMundo(x, y, z);
         if (tipo == VAZIO) continue;
         if ((tipo == GRAMA || tipo == TERRA || tipo == AREIA ||
-             tipo == PEDRA || tipo == NEVE) && mundo[x][y + 1][z] == VAZIO &&
-            mundo[x][y + 2][z] == VAZIO) return y + 1;
+             tipo == PEDRA || tipo == NEVE) && blocoNoMundo(x, y + 1, z) == VAZIO &&
+            blocoNoMundo(x, y + 2, z) == VAZIO) return y + 1;
         return -1;
     }
     return -1;
@@ -688,6 +688,8 @@ int salvaEstadoAnimais(FILE *arquivo)
            fwrite(&cavaloMontado, sizeof(cavaloMontado), 1, arquivo) == 1;
 }
 
+size_t tamanhoEstadoAnimais(void) { return sizeof(animais) + sizeof(cavaloMontado); }
+
 int carregaEstadoAnimais(FILE *arquivo)
 {
     Animal novos[NUM_ANIMAIS];
@@ -734,6 +736,12 @@ int salvaEstadoEntidades(FILE *arquivo)
            fwrite(drops, sizeof(drops), 1, arquivo) == 1;
 }
 
+size_t tamanhoEstadoEntidades(void)
+{
+    return sizeof(zumbis) + sizeof(tempoSpawn) + sizeof(sequenciaSpawn) +
+           sizeof(tempoAtaqueJogador) + sizeof(drops);
+}
+
 int carregaEstadoEntidades(FILE *arquivo)
 {
     int i;
@@ -760,6 +768,70 @@ int carregaEstadoEntidades(FILE *arquivo)
     }
     return sucesso;
 }
+
+struct EstadoEntidadesLido {
+    Zumbi zumbis[MAX_ZUMBIS];
+    DropItem drops[MAX_DROPS];
+    float tempoSpawn, tempoAtaqueJogador;
+    int sequenciaSpawn;
+    Animal animais[NUM_ANIMAIS];
+    int cavaloMontado, incluiAnimais;
+};
+
+static int posicaoEntidadeSegura(float x, float y, float z)
+{
+    return isfinite(x) && isfinite(y) && isfinite(z) &&
+           fabsf(x) <= 10000000.0f && fabsf(z) <= 10000000.0f && fabsf(y) <= 100000.0f;
+}
+
+EstadoEntidadesLido *leEstadoEntidades(FILE *arquivo, int incluiAnimais)
+{
+    int i;
+    EstadoEntidadesLido *e = calloc(1, sizeof(*e));
+    if (!e) return NULL;
+    e->incluiAnimais = incluiAnimais;
+    if (fread(e->zumbis, sizeof(e->zumbis), 1, arquivo) != 1 ||
+        fread(&e->tempoSpawn, sizeof(e->tempoSpawn), 1, arquivo) != 1 ||
+        fread(&e->sequenciaSpawn, sizeof(e->sequenciaSpawn), 1, arquivo) != 1 ||
+        fread(&e->tempoAtaqueJogador, sizeof(e->tempoAtaqueJogador), 1, arquivo) != 1 ||
+        fread(e->drops, sizeof(e->drops), 1, arquivo) != 1 ||
+        (incluiAnimais && (fread(e->animais, sizeof(e->animais), 1, arquivo) != 1 ||
+                           fread(&e->cavaloMontado, sizeof(e->cavaloMontado), 1, arquivo) != 1))) {
+        free(e); return NULL;
+    }
+    if (!isfinite(e->tempoSpawn) || !isfinite(e->tempoAtaqueJogador)) { free(e); return NULL; }
+    for (i = 0; i < MAX_ZUMBIS; ++i) if (e->zumbis[i].ativo &&
+        (!posicaoEntidadeSegura(e->zumbis[i].x, e->zumbis[i].y, e->zumbis[i].z) ||
+         e->zumbis[i].tipo < 0 || e->zumbis[i].tipo > 2 || !isfinite(e->zumbis[i].vida) ||
+         !isfinite(e->zumbis[i].tempoAtaque) || !isfinite(e->zumbis[i].tempoDano) ||
+         !isfinite(e->zumbis[i].faseCaminhada))) { free(e); return NULL; }
+    for (i = 0; i < MAX_DROPS; ++i) if (e->drops[i].ativo &&
+        (!posicaoEntidadeSegura(e->drops[i].x, e->drops[i].y, e->drops[i].z) ||
+         !isfinite(e->drops[i].velocidadeY))) { free(e); return NULL; }
+    if (incluiAnimais) for (i = 0; i < NUM_ANIMAIS; ++i) if (e->animais[i].ativo &&
+        (!posicaoEntidadeSegura(e->animais[i].x, e->animais[i].y, e->animais[i].z) ||
+         !isfinite(e->animais[i].angulo) || !isfinite(e->animais[i].fase) ||
+         !isfinite(e->animais[i].espera) || !isfinite(e->animais[i].velocidadeY))) { free(e); return NULL; }
+    return e;
+}
+
+void aplicaEstadoEntidades(const EstadoEntidadesLido *e)
+{
+    memcpy(zumbis, e->zumbis, sizeof(zumbis));
+    memcpy(drops, e->drops, sizeof(drops));
+    tempoSpawn = e->tempoSpawn; sequenciaSpawn = e->sequenciaSpawn;
+    tempoAtaqueJogador = e->tempoAtaqueJogador;
+    inimigosProximosDoCachorro = 0;
+    memset(fogos, 0, sizeof(fogos));
+    if (e->incluiAnimais) {
+        memcpy(animais, e->animais, sizeof(animais));
+        cavaloMontado = e->cavaloMontado && animais[ANIMAL_CAVALO].ativo;
+        jogadorProximoCavalo = cavaloMontado ? 1 : 0;
+        jogadorProximoPorco = 0;
+    }
+}
+
+void liberaEstadoEntidades(EstadoEntidadesLido *e) { free(e); }
 
 static int eNoite(void)
 {
@@ -814,8 +886,9 @@ static void tentaSpawnarZumbi(void)
     distancia = 7.0f + (float)(sequenciaSpawn % 3);
     x = (int)floorf(jogadorX + cosf(angulo) * distancia);
     z = (int)floorf(jogadorZ + sinf(angulo) * distancia);
-    if (x < 1 || x >= LADO - 1 || z < 1 || z >= LADO - 1) return;
-    chao = alturaDoTerreno(x, z);
+    if (!dentroDoMundo(x, 0, z)) return;
+    chao = chaoSeguroAnimal(x, z) - 1;
+    if (chao < 0) return;
     if (chao + 1 >= 15 || blocoSolido(x, chao + 1, z)) return;
 
     zumbis[slot].ativo = 1;

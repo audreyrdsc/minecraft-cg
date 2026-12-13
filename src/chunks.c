@@ -5,6 +5,18 @@ static ChunkInfo chunks[NUM_CHUNKS_X][NUM_CHUNKS_Z];
 static unsigned char facesValidas[LADO][ALTURA_MUNDO][LADO];
 static unsigned char facesCache[LADO][ALTURA_MUNDO][LADO];
 
+int coordenadaChunk(int bloco)
+{
+    int quociente = bloco / CHUNK_LADO;
+    return bloco % CHUNK_LADO < 0 ? quociente - 1 : quociente;
+}
+
+int coordenadaLocalChunk(int bloco)
+{
+    int resto = bloco % CHUNK_LADO;
+    return resto < 0 ? resto + CHUNK_LADO : resto;
+}
+
 static void invalidaFace(int x, int y, int z)
 {
     if (x >= 0 && x < LADO && y >= 0 && y < ALTURA_MUNDO &&
@@ -104,8 +116,8 @@ void marcaChunkSujo(int x, int z)
        validação, x == -1 acabaria apontando para o chunk 0. */
     if (x < 0 || x >= LADO || z < 0 || z >= LADO)
         return;
-    chunkX = x / CHUNK_LADO;
-    chunkZ = z / CHUNK_LADO;
+    chunkX = coordenadaChunk(x);
+    chunkZ = coordenadaChunk(z);
     if (chunkX >= 0 && chunkX < NUM_CHUNKS_X &&
         chunkZ >= 0 && chunkZ < NUM_CHUNKS_Z)
         chunks[chunkX][chunkZ].sujo = 1;

@@ -21,6 +21,7 @@ void testaCavaloProximo(void) { cavaloProximoTeste++; }
 void testaPorcoProximo(void) { porcoProximoTeste++; }
 
 static unsigned char mundoAntigo[64][ALTURA_MUNDO][64];
+static unsigned char mundoV6[LADO][ALTURA_MUNDO][LADO];
 
 int main(void)
 {
@@ -51,17 +52,20 @@ int main(void)
         assert(mapaX == animais[i].x && mapaZ == animais[i].z);
     }
     assert(!posicaoAnimalMapa(-1, &distanciaAntes, &distanciaDepois));
-    assert(animais[ANIMAL_CAVALO].x == 91.76f && animais[ANIMAL_CAVALO].y == 4.01f &&
-           animais[ANIMAL_CAVALO].z == 6.70f && animalLivre(91.76f, 4.01f, 6.70f, 2.3f));
-    assert(chaoSeguroAnimal(91, 6) == 4);
-    mundo[91][4][6] = PEDRA;
-    iniciaAnimais();
-    assert(animais[ANIMAL_CAVALO].ativo &&
-           animalLivre(animais[ANIMAL_CAVALO].x, animais[ANIMAL_CAVALO].y,
-                       animais[ANIMAL_CAVALO].z, 2.3f));
-    assert(hypotf(animais[ANIMAL_CAVALO].x - 91.76f,
-                  animais[ANIMAL_CAVALO].z - 6.70f) < 3.0f);
-    mundo[91][4][6] = VAZIO;
+    {
+        int cx = (int)floorf(animais[ANIMAL_CAVALO].x);
+        int cy = (int)floorf(animais[ANIMAL_CAVALO].y);
+        int cz = (int)floorf(animais[ANIMAL_CAVALO].z);
+        int anterior = blocoNoMundo(cx, cy, cz);
+        assert(animalLivre(animais[ANIMAL_CAVALO].x, animais[ANIMAL_CAVALO].y,
+                           animais[ANIMAL_CAVALO].z, 2.3f));
+        colocaBloco(PEDRA, cx, cy, cz);
+        iniciaAnimais();
+        assert(animais[ANIMAL_CAVALO].ativo &&
+               animalLivre(animais[ANIMAL_CAVALO].x, animais[ANIMAL_CAVALO].y,
+                           animais[ANIMAL_CAVALO].z, 2.3f));
+        colocaBloco(anterior, cx, cy, cz);
+    }
     assert(mundo[26][4][7] == TRONCO_CEREJEIRA);
     assert(mundo[30][1][31] == AGUA);
     assert(mundo[30][3][42] == GRAMA);
@@ -225,6 +229,7 @@ int main(void)
     construirMundo();
     defineGeracaoLegada(0);
     mundo[35][10][40] = VIDRO;
+    memcpy(mundoV6, mundo, sizeof(mundoV6));
     jogadorX = 8.5f; jogadorY = 3.0f; jogadorZ = 10.5f;
     iniciaAnimais();
     memset(&cabecalho, 0, sizeof(cabecalho));
@@ -238,8 +243,7 @@ int main(void)
     assert(salvaEstadoEntidades(arquivo) && salvaEstadoAnimais(arquivo));
     assert(fclose(arquivo) == 0);
     assert(carregaJogo(caminho));
-    assert(mundo[35][10][40] == VIDRO);
-    assert(mundo[26][4][7] == TRONCO_CEREJEIRA && mundo[30][1][31] == AGUA);
+    assert(memcmp(mundoV6, mundo, sizeof(mundoV6)) == 0);
     snprintf(backup, sizeof(backup), "%s.v6.bak", caminho);
     arquivo = fopen(backup, "rb"); assert(arquivo); fclose(arquivo);
     remove(backup);

@@ -298,6 +298,14 @@ typedef struct {
 static GLuint listasChunks[NUM_CHUNKS_X][NUM_CHUNKS_Z][2];
 static int listasChunksInicializadas = 0;
 static int epocaLuzDasListas = -1;
+typedef struct {
+    GLuint base;
+    int ativo, x, z, epoca;
+    unsigned int revisao, luzes, uso;
+} ListaChunkExterno;
+#define MAX_LISTAS_EXTERNAS 64
+static ListaChunkExterno listasExternas[MAX_LISTAS_EXTERNAS];
+static unsigned int usoListasExternas = 0;
 
 void desenhaOpacos(void);           /* passadas 1 (opacos) e 2 (recorte) */
 int  listaTransparentes(float olhoX, float olhoY, float olhoZ,
@@ -311,8 +319,6 @@ void posicaoDoOlho(float *x, float *y, float *z);
  * O cenário: o mapa de alturas, a matriz 3D com o tipo de cada bloco,
  * a construção do mundo a partir do mapa e o desenho dos blocos.
  */
-/* tipo de cada bloco, indexado como mundo[x][y][z] (ver MUNDO) */
-extern unsigned char mundo[LADO][ALTURA_MUNDO][LADO];
 
 /* Barra de itens da Semana 10. Os nove tipos representam os blocos
    utilizáveis; as quantidades formam o estoque inicial do jogador e são
@@ -331,6 +337,7 @@ extern int slotSelecionadoInventario;
 #include "include/crafting.h"
 #include "include/entities.h"
 #include "include/world.h"
+#include "include/world_chunks.h"
 #include "include/worldgen.h"
 #include "include/save.h"
 #include "include/effects.h"
@@ -345,6 +352,7 @@ static int consomeAlimento(void);
 
 static LuzPonto luzes[MAX_LUZES];
 static int numeroLuzes = 0;
+static unsigned int revisaoLuzes = 0;
 static float pontoDesenhoX = 0.0f;
 static float pontoDesenhoY = 0.0f;
 static float pontoDesenhoZ = 0.0f;
@@ -651,6 +659,7 @@ static GLuint texturaTerrenoMapa = 0;
 static int tamanhoTexturaMapa = MAPA_RESOLUCAO;
 static unsigned int revisaoMapa = 0;
 static int mapaGerado = 0;
+static int origemMapaX = 0, origemMapaZ = 0;
 static float zoomMapa = 1.0f, inicioMapaX = 0.0f, inicioMapaZ = 0.0f;
 static int arrastandoMapa = 0, ultimoMouseMapaX, ultimoMouseMapaY;
 
@@ -1327,6 +1336,57 @@ void casinhaEm(int x, int z)
 /* contra o vidro: desapareceria.                                     */
 /* ------------------------------------------------------------------ */
 
+/* As plantas sao decoracao gerada no desenho, nao blocos do save. A mesma
+   consulta serve a matriz historica, aos chunks externos e ao mapa. */
+static TipoPlanta plantaDecorativaEm(int x, int z, int *altura)
+{
+    TipoPlanta tipo = tipoPlantaProcedural(x, z);
+    int chao;
+    if (tipo == PLANTA_NENHUMA || !dentroDoMundo(x, 0, z)) return PLANTA_NENHUMA;
+    chao = alturaDoTerreno(x, z);
+    if (chao < 0 || chao + 1 >= ALTURA_MUNDO ||
+        blocoNoMundo(x, chao, z) != GRAMA || blocoNoMundo(x, chao + 1, z) != VAZIO)
+        return PLANTA_NENHUMA;
+    if (altura) *altura = chao;
+    return tipo;
+}
+static int celulaDaPlanta(TipoPlanta tipo)
+{
+    switch (tipo) {
+    case FLOR_VERMELHA: return 40;
+    case FLOR_LILAS: return 41;
+    case FLOR_AMARELA: return 42;
+    default: return SEM_TEXTURA;
+    }
+}
+/* Recebe coordenadas de chunk globais, inclusive negativas. */
+static void desenhaPlantasChunk(int chunkX, int chunkZ)
+{
+    int x, z;
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT);
+    glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, atlas);
+    glDisable(GL_CULL_FACE); glColor3f(0.85f, 0.95f, 0.85f);
+    glBegin(GL_QUADS);
+    for (x = chunkX * CHUNK_LADO; x < (chunkX + 1) * CHUNK_LADO; x++)
+        for (z = chunkZ * CHUNK_LADO; z < (chunkZ + 1) * CHUNK_LADO; z++) {
+            int chao;
+            TipoPlanta tipo = plantaDecorativaEm(x, z, &chao);
+            float y0, s0, t0, lado;
+            if (tipo == PLANTA_NENHUMA) continue;
+            y0 = (float)(chao + 1);
+            coordenadasDaCelula(celulaDaPlanta(tipo), &s0, &t0, &lado);
+            glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.15f);
+            glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.85f);
+            glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.85f);
+            glTexCoord2f(s0, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.15f);
+            glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.15f);
+            glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.85f);
+            glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.85f);
+            glTexCoord2f(s0, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.15f);
+        }
+    glEnd(); glPopAttrib();
+}
+
 static void constroiListaChunk(int chunkX, int chunkZ)
 {
     int passada, x, y, z;
@@ -1337,38 +1397,12 @@ static void constroiListaChunk(int chunkX, int chunkZ)
              x < (chunkX + 1) * CHUNK_LADO && x < LADO; x++)
             for (y = 0; y < ALTURA_MUNDO; y++)
                 for (z = chunkZ * CHUNK_LADO;
-                     z < (chunkZ + 1) * CHUNK_LADO && z < LADO; z++)
-                    if (mundo[x][y][z] != VAZIO &&
-                        passadaDoBloco(mundo[x][y][z]) == passada)
-                        blocoEm(mundo[x][y][z], x, y, z);
-        if (passada == PASSADA_RECORTE && texturaVegetacao) {
-            glEnable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, atlas);
-            glDisable(GL_CULL_FACE);
-            glColor3f(0.85f, 0.95f, 0.85f);
-            glBegin(GL_QUADS);
-            for (x = chunkX * CHUNK_LADO; x < (chunkX + 1) * CHUNK_LADO && x < LADO; x++)
-                for (z = chunkZ * CHUNK_LADO; z < (chunkZ + 1) * CHUNK_LADO && z < LADO; z++) {
-                    unsigned int h = (unsigned int)x * 374761393u ^ (unsigned int)z * 668265263u ^ sementeMundo;
-                    int chao = alturaDoTerreno(x, z);
-                    float y0 = (float)(chao + 1);
-                    float s0, t0, lado;
-                    coordenadasDaCelula(40 + (int)((h >> 8) % 3u), &s0, &t0, &lado);
-                    if ((h % 5u) != 0 || chao + 1 >= ALTURA_MUNDO ||
-                        mundo[x][chao][z] != GRAMA || mundo[x][chao + 1][z] != VAZIO) continue;
-                    glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.15f);
-                    glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.85f);
-                    glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.85f);
-                    glTexCoord2f(s0, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.15f);
-                    glTexCoord2f(s0, t0 + lado); glVertex3f(x + 0.85f, y0, z + 0.15f);
-                    glTexCoord2f(s0 + lado, t0 + lado); glVertex3f(x + 0.15f, y0, z + 0.85f);
-                    glTexCoord2f(s0 + lado, t0); glVertex3f(x + 0.15f, y0 + 0.8f, z + 0.85f);
-                    glTexCoord2f(s0, t0); glVertex3f(x + 0.85f, y0 + 0.8f, z + 0.15f);
+                     z < (chunkZ + 1) * CHUNK_LADO && z < LADO; z++) {
+                    int tipo = blocoNoMundo(x, y, z);
+                    if (tipo != VAZIO && passadaDoBloco(tipo) == passada)
+                        blocoEm(tipo, x, y, z);
                 }
-            glEnd();
-            glEnable(GL_CULL_FACE);
-            glBindTexture(GL_TEXTURE_2D, atlas);
-        }
+        if (passada == PASSADA_RECORTE) desenhaPlantasChunk(chunkX, chunkZ);
         glEndList();
     }
     limpaMarcaChunk(chunkX, chunkZ);
@@ -1394,6 +1428,76 @@ static void preparaListasChunks(void)
     }
 }
 
+/* Chunks externos usam uma cache limitada de display lists por coordenada. */
+static int chunkExternoVisivel(int cx, int cz, float olhoX, float olhoZ)
+{
+    float x0 = (float)cx * CHUNK_LADO, z0 = (float)cz * CHUNK_LADO;
+    float dx = olhoX < x0 ? x0 - olhoX : olhoX > x0 + CHUNK_LADO ? olhoX - (x0 + CHUNK_LADO) : 0.0f;
+    float dz = olhoZ < z0 ? z0 - olhoZ : olhoZ > z0 + CHUNK_LADO ? olhoZ - (z0 + CHUNK_LADO) : 0.0f;
+    if (cx >= 0 && cx < NUM_CHUNKS_X && cz >= 0 && cz < NUM_CHUNKS_Z) return 0;
+    return dx * dx + dz * dz <= DISTANCIA_DESENHO * DISTANCIA_DESENHO;
+}
+
+static void desenhaBlocosChunkExterno(int cx, int cz, int passada)
+{
+    int x, y, z;
+    for (x = cx * CHUNK_LADO; x < (cx + 1) * CHUNK_LADO; x++)
+        for (y = 0; y < ALTURA_MUNDO; y++)
+            for (z = cz * CHUNK_LADO; z < (cz + 1) * CHUNK_LADO; z++) {
+                int tipo = blocoNoMundo(x, y, z);
+                if (tipo != VAZIO && passadaDoBloco(tipo) == passada)
+                    blocoEm(tipo, x, y, z);
+            }
+    if (passada == PASSADA_RECORTE) desenhaPlantasChunk(cx, cz);
+}
+
+static ListaChunkExterno *listaChunkExterno(int cx, int cz)
+{
+    int i;
+    ListaChunkExterno *escolhida = NULL;
+    for (i = 0; i < MAX_LISTAS_EXTERNAS; i++) {
+        ListaChunkExterno *item = &listasExternas[i];
+        if (item->ativo && item->x == cx && item->z == cz) { escolhida = item; break; }
+        if (!escolhida || (!item->ativo && escolhida->ativo) ||
+            (item->ativo && escolhida->ativo && item->uso < escolhida->uso)) escolhida = item;
+    }
+    if (!escolhida->base) escolhida->base = glGenLists(2);
+    if (!escolhida->base) return NULL;
+    if (!escolhida->ativo || escolhida->x != cx || escolhida->z != cz ||
+        escolhida->revisao != revisaoMundo || escolhida->luzes != revisaoLuzes ||
+        escolhida->epoca != epocaLuzDasListas) {
+        int passada;
+        limpaErroMundoExterno();
+        for (passada = PASSADA_OPACA; passada <= PASSADA_RECORTE; passada++) {
+            glNewList(escolhida->base + passada, GL_COMPILE);
+            desenhaBlocosChunkExterno(cx, cz, passada);
+            glEndList();
+        }
+        escolhida->ativo = !mundoExternoTeveErro();
+        escolhida->x = cx; escolhida->z = cz;
+        escolhida->revisao = revisaoMundo; escolhida->luzes = revisaoLuzes;
+        escolhida->epoca = epocaLuzDasListas;
+    }
+    escolhida->uso = ++usoListasExternas;
+    return escolhida;
+}
+
+static void desenhaChunksExternos(int passada, float olhoX, float olhoZ)
+{
+    int centroX, centroZ, cx, cz;
+    int raio = (int)ceilf(DISTANCIA_DESENHO / CHUNK_LADO) + 1;
+    if (!mundoExternoAtivo()) return;
+    centroX = (int)floorf(olhoX / CHUNK_LADO);
+    centroZ = (int)floorf(olhoZ / CHUNK_LADO);
+    for (cx = centroX - raio; cx <= centroX + raio; cx++)
+        for (cz = centroZ - raio; cz <= centroZ + raio; cz++) {
+            if (!chunkExternoVisivel(cx, cz, olhoX, olhoZ)) continue;
+            ListaChunkExterno *lista = listaChunkExterno(cx, cz);
+            if (lista) glCallList(lista->base + passada);
+            else desenhaBlocosChunkExterno(cx, cz, passada);
+        }
+}
+
 /* desenha todos os chunks visíveis usando listas reconstruídas sob demanda */
 static void desenhaPassada(int passada)
 {
@@ -1412,6 +1516,7 @@ static void desenhaPassada(int passada)
                         constroiListaChunk(chunkX, chunkZ);
                     glCallList(listasChunks[chunkX][chunkZ][passada]);
                 }
+    desenhaChunksExternos(passada, olhoX, olhoZ);
 }
 
 /* passadas 1 e 2 */
@@ -1457,7 +1562,7 @@ int listaTransparentes(float olhoX, float olhoY, float olhoZ,
                     for (y = 0; y < ALTURA_MUNDO; y++)
                         for (z = chunkZ * CHUNK_LADO;
                              z < (chunkZ + 1) * CHUNK_LADO && z < LADO; z++)
-                            if (passadaDoBloco(mundo[x][y][z]) == PASSADA_TRANSLUCIDA) {
+                            if (passadaDoBloco(blocoNoMundo(x, y, z)) == PASSADA_TRANSLUCIDA) {
                                 float dx = x + 0.5f - olhoX;
                                 float dy = y + 0.5f - olhoY;
                                 float dz = z + 0.5f - olhoZ;
@@ -1474,6 +1579,26 @@ int listaTransparentes(float olhoX, float olhoY, float olhoZ,
                                 n++;
                             }
 
+    if (mundoExternoAtivo()) {
+        int centroX = (int)floorf(olhoX / CHUNK_LADO);
+        int centroZ = (int)floorf(olhoZ / CHUNK_LADO);
+        int raio = (int)ceilf(DISTANCIA_DESENHO / CHUNK_LADO) + 1;
+        for (chunkX = centroX - raio; chunkX <= centroX + raio; chunkX++)
+            for (chunkZ = centroZ - raio; chunkZ <= centroZ + raio; chunkZ++) {
+                if (!chunkExternoVisivel(chunkX, chunkZ, olhoX, olhoZ)) continue;
+                for (x = chunkX * CHUNK_LADO; x < (chunkX + 1) * CHUNK_LADO; x++)
+                    for (y = 0; y < ALTURA_MUNDO; y++)
+                        for (z = chunkZ * CHUNK_LADO; z < (chunkZ + 1) * CHUNK_LADO; z++) {
+                            float dx, dy, dz, distancia;
+                            if (passadaDoBloco(blocoNoMundo(x, y, z)) != PASSADA_TRANSLUCIDA) continue;
+                            dx = x + 0.5f - olhoX; dy = y + 0.5f - olhoY; dz = z + 0.5f - olhoZ;
+                            distancia = dx * dx + dy * dy + dz * dz;
+                            if (distancia > DISTANCIA_DESENHO * DISTANCIA_DESENHO || n >= MAX_TRANSPARENTES) continue;
+                            lista[n].x = x; lista[n].y = y; lista[n].z = z;
+                            lista[n++].distancia = distancia;
+                        }
+            }
+    }
     qsort(lista, n, sizeof(BlocoTransparente), maisDistantePrimeiro);
     return n;
 }
@@ -2012,7 +2137,7 @@ int mapa[LADO][LADO] = {
    cima. */
 int alturaDoTerreno(int x, int z)
 {
-    if (x < 16 && z < 16) return mapa[z][x];
+    if (x >= 0 && x < 16 && z >= 0 && z < 16) return mapa[z][x];
 
     return alturaProcedural(x, z);
 }
@@ -2149,10 +2274,12 @@ static int colocaBlocoSobJogador(void)
         blocoNoMundo(x, y, z) != VAZIO || !blocoSolido(x, y - 1, z)) return 0;
     if (!posicaoLivre(jogadorX, (float)y + 1.0f, jogadorZ)) return 1;
     colocaBloco(tipo, x, y, z);
+    if (blocoNoMundo(x, y, z) != tipo) return 1;
     if (!removeDoInventario(tipo, 1)) {
         colocaBloco(VAZIO, x, y, z);
         return 1;
     }
+    audioColocaBloco(tipo);
     jogadorY = (float)y + 1.0f;
     velocidadeVertical = 0.0f;
     distanciaQueda = 0.0f;
@@ -2195,6 +2322,8 @@ void interageComBloco(int botao)
         if (tiposItens[itemSelecionado] == PICARETA &&
             !gastaDurabilidade(PICARETA))
             return;
+        colocaBloco(VAZIO, hit.x, hit.y, hit.z);
+        if (blocoNoMundo(hit.x, hit.y, hit.z) != VAZIO) return;
         criaDrop(hit.tipo,
                  hit.x + 0.5f, hit.y + 0.5f, hit.z + 0.5f);
         audioQuebraBloco(hit.tipo);
@@ -2204,7 +2333,6 @@ void interageComBloco(int botao)
         if (hit.tipo == FOLHA &&
             (hit.x + hit.y + hit.z) % 4 == 0)
             criaDrop(MACA, hit.x + 0.5f, hit.y + 0.8f, hit.z + 0.5f);
-        colocaBloco(VAZIO, hit.x, hit.y, hit.z);
         reconstroiLuzes();
     } else if (botao == GLUT_RIGHT_BUTTON) {
         int indice = itemSelecionado;
@@ -2220,11 +2348,13 @@ void interageComBloco(int botao)
 
         if (!posicaoLivre(jogadorX, jogadorY, jogadorZ)) return;
         colocaBloco(tipo, hit.adjX, hit.adjY, hit.adjZ);
+        if (blocoNoMundo(hit.adjX, hit.adjY, hit.adjZ) != tipo) return;
         if (!posicaoLivre(jogadorX, jogadorY, jogadorZ)) {
             colocaBloco(VAZIO, hit.adjX, hit.adjY, hit.adjZ);
             return;
         }
         removeDoInventario(tipo, 1);
+        audioColocaBloco(tipo);
         iniciaAnimacaoBraco(2);
         reconstroiLuzes();
     }
@@ -2369,18 +2499,52 @@ static void adicionaLuz(float x, float y, float z,
     numeroLuzes++;
 }
 
+static void adicionaLuzProxima(float x, float y, float z, float intensidade, float alcance)
+{
+    int i, maisDistante = -1;
+    float maior = -1.0f, dx = x - jogadorX, dy = y - jogadorY, dz = z - jogadorZ;
+    float distancia = dx * dx + dy * dy + dz * dz;
+    if (numeroLuzes < MAX_LUZES) { adicionaLuz(x, y, z, intensidade, alcance); return; }
+    for (i = 0; i < numeroLuzes; i++) {
+        dx = luzes[i].x - jogadorX; dy = luzes[i].y - jogadorY; dz = luzes[i].z - jogadorZ;
+        if (dx * dx + dy * dy + dz * dz > maior) {
+            maior = dx * dx + dy * dy + dz * dz;
+            maisDistante = i;
+        }
+    }
+    if (maisDistante >= 0 && distancia < maior) {
+        luzes[maisDistante].x = x; luzes[maisDistante].y = y; luzes[maisDistante].z = z;
+        luzes[maisDistante].intensidade = intensidade; luzes[maisDistante].alcance = alcance;
+    }
+}
+
 void reconstroiLuzes(void)
 {
     int x, y, z;
 
     numeroLuzes = 0;
+    revisaoLuzes++;
+    if (mundoExternoAtivo()) {
+        int centroX = (int)floorf(jogadorX), centroZ = (int)floorf(jogadorZ);
+        const int raio = (int)DISTANCIA_DESENHO + 6;
+        for (x = centroX - raio; x <= centroX + raio; x++)
+            for (z = centroZ - raio; z <= centroZ + raio; z++)
+                for (y = 0; y < ALTURA_MUNDO; y++) {
+                    int tipo = blocoNoMundo(x, y, z);
+                    if (tipo == TOCHA || tipo == CRISTAL)
+                        adicionaLuzProxima(x + 0.5f, y + 0.5f, z + 0.5f,
+                                           tipo == TOCHA ? 0.85f : 0.45f,
+                                           tipo == TOCHA ? 6.0f : 4.0f);
+                }
+        return;
+    }
     for (x = 0; x < LADO; x++)
         for (y = 0; y < ALTURA_MUNDO; y++)
             for (z = 0; z < LADO; z++)
-                if (mundo[x][y][z] == TOCHA)
+                if (blocoNoMundo(x, y, z) == TOCHA)
                 adicionaLuz(x + 0.5f, y + 0.5f, z + 0.5f,
                                 0.85f, 6.0f);
-                else if (mundo[x][y][z] == CRISTAL)
+                else if (blocoNoMundo(x, y, z) == CRISTAL)
                     adicionaLuz(x + 0.5f, y + 0.5f, z + 0.5f,
                                 0.45f, 4.0f);
 }
@@ -2395,10 +2559,7 @@ void construirMundo(void)
 {
     int x, y, z;
 
-    for (x = 0; x < LADO; x++)
-        for (y = 0; y < ALTURA_MUNDO; y++)
-            for (z = 0; z < LADO; z++)
-                mundo[x][y][z] = VAZIO;
+    limpaMundoBase();
 
     for (x = 0; x < LADO; x++)
         for (z = 0; z < LADO; z++)
@@ -3028,9 +3189,10 @@ static unsigned char *geraSuperficieMapa(void)
     }
     glPopAttrib();
     for (z = 0; z < LADO; z++) for (x = 0; x < LADO; x++) {
+        int mundoX = x + origemMapaX, mundoZ = z + origemMapaZ;
         int base = 0;
         for (y = ALTURA_MUNDO - 1; y >= 0; y--) {
-            tipo = mundo[x][y][z];
+            tipo = blocoNoMundo(mundoX, y, mundoZ);
             if (tipo != VAZIO && tipo != NUVEM && tipo != TOCHA && blocoOpaco(tipo)) {
                 base = y;
                 break;
@@ -3038,14 +3200,14 @@ static unsigned char *geraSuperficieMapa(void)
         }
         for (y = base; y < ALTURA_MUNDO; y++) {
             int celula, proximo, vegetacao = 0, planta = 0;
-            tipo = mundo[x][y][z];
+            tipo = blocoNoMundo(mundoX, y, mundoZ);
             if (tipo == VAZIO || tipo == NUVEM) continue;
-            proximo = y + 1 < ALTURA_MUNDO ? mundo[x][y + 1][z] : VAZIO;
+            proximo = y + 1 < ALTURA_MUNDO ? blocoNoMundo(mundoX, y + 1, mundoZ) : VAZIO;
             if (tipo != TOCHA && !faceVisivel(tipo, proximo)) continue;
-            if (tipo == GRAMA && proximo == VAZIO && y == alturaDoTerreno(x, z)) {
-                unsigned int h = (unsigned int)x * 374761393u ^ (unsigned int)z * 668265263u ^ sementeMundo;
-                vegetacao = h % 5u == 0;
-                planta = 40 + (int)((h >> 8) % 3u);
+            if (tipo == GRAMA && proximo == VAZIO && y == alturaDoTerreno(mundoX, mundoZ)) {
+                TipoPlanta tipoPlanta = plantaDecorativaEm(mundoX, mundoZ, NULL);
+                vegetacao = tipoPlanta != PLANTA_NENHUMA;
+                planta = celulaDaPlanta(tipoPlanta);
             }
             celula = celulaDaFace(tipo, FACE_TOPO);
             for (sz = 0; sz < MAPA_DETALHE; sz++) for (sx = 0; sx < MAPA_DETALHE; sx++) {
@@ -3084,14 +3246,19 @@ static void abreMapa(void)
     unsigned char *pixels = NULL;
     GLint limite = 0;
     GLenum erroTextura;
-    if (mapaGerado && revisaoMapa == revisaoMundo) goto exibe_mapa;
+    int novaOrigemX = mundoExternoAtivo() ? (int)floorf(jogadorX) - LADO / 2 : 0;
+    int novaOrigemZ = mundoExternoAtivo() ? (int)floorf(jogadorZ) - LADO / 2 : 0;
+    if (mapaGerado && revisaoMapa == revisaoMundo &&
+        origemMapaX == novaOrigemX && origemMapaZ == novaOrigemZ) goto exibe_mapa;
+    origemMapaX = novaOrigemX; origemMapaZ = novaOrigemZ;
+    mapaGerado = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limite);
     if (limite >= MAPA_TAMANHO_DETALHADO) pixels = geraSuperficieMapa();
     tamanhoTexturaMapa = pixels ? MAPA_TAMANHO_DETALHADO : MAPA_RESOLUCAO;
     if (!pixels) {
         pixels = (unsigned char *)malloc((size_t)MAPA_RESOLUCAO * MAPA_RESOLUCAO * 3u);
         if (!pixels) { fprintf(stderr, "Memoria insuficiente para abrir o mapa.\n"); return; }
-        geraPixelsMapa(pixels);
+        geraPixelsMapaRegiao(pixels, origemMapaX, origemMapaZ);
     }
     if (!texturaTerrenoMapa) glGenTextures(1, &texturaTerrenoMapa);
     glBindTexture(GL_TEXTURE_2D, texturaTerrenoMapa);
@@ -3105,7 +3272,7 @@ static void abreMapa(void)
         tamanhoTexturaMapa = MAPA_RESOLUCAO;
         pixels = (unsigned char *)malloc((size_t)MAPA_RESOLUCAO * MAPA_RESOLUCAO * 3u);
         if (!pixels) { glPixelStorei(GL_UNPACK_ALIGNMENT, 4); return; }
-        geraPixelsMapa(pixels);
+        geraPixelsMapaRegiao(pixels, origemMapaX, origemMapaZ);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, tamanhoTexturaMapa, tamanhoTexturaMapa, 0,
                      GL_RGB, GL_UNSIGNED_BYTE, pixels);
         free(pixels);
@@ -3144,11 +3311,19 @@ static void fechaMapa(void)
     capturaCursor();
 }
 
+static void solicitaPersistencia(int salvar, int atalhoAlternativo);
+
 void teclado(unsigned char tecla, int x, int y)
 {
     (void)x; (void)y;                       /* posição do mouse: não usada */
 
     teclas[tolower(tecla)] = 1;             /* estado: para as ações contínuas */
+
+    if (tolower(tecla) == 'k' || tolower(tecla) == 'l') {
+        solicitaPersistencia(tolower(tecla) == 'k', 1);
+        glutPostRedisplay();
+        return;
+    }
 
     if (estadoJogo == ESTADO_MORTE) {
         if (tecla == 9) botaoSelecionado = (botaoSelecionado + 1) % 2;
@@ -3273,6 +3448,48 @@ void tecladoSolto(unsigned char tecla, int x, int y)
     teclas[tolower(tecla)] = 0;
 }
 
+#ifndef TEMPO_AVISO_AGORA
+#define TEMPO_AVISO_AGORA() ((unsigned int)glutGet(GLUT_ELAPSED_TIME))
+#endif
+#define DURACAO_AVISO_MS 5000u
+static const char *avisoPersistencia = NULL;
+static unsigned int inicioAvisoPersistencia;
+
+static void mostraAvisoPersistencia(const char *mensagem, unsigned int agora)
+{
+    avisoPersistencia = mensagem;
+    inicioAvisoPersistencia = agora;
+}
+static void atualizaAvisoPersistencia(unsigned int agora)
+{
+    /* Subtracao sem sinal tambem funciona quando o contador reinicia. */
+    if (avisoPersistencia && agora - inicioAvisoPersistencia >= DURACAO_AVISO_MS)
+        avisoPersistencia = NULL;
+}
+
+static void solicitaPersistencia(int salvar, int atalhoAlternativo)
+{
+    int ok;
+    if (estadoJogo != ESTADO_JOGANDO) {
+        mostraAvisoPersistencia("Volte ao jogo para salvar ou carregar.", TEMPO_AVISO_AGORA());
+        return;
+    }
+    if (salvar) {
+        ok = salvaJogo("savegame.dat");
+        mostraAvisoPersistencia(ok ? (atalhoAlternativo ? "Jogo salvo (K)." : "Jogo salvo (F6).") :
+                                saveMensagemErro(), TEMPO_AVISO_AGORA());
+        printf("Jogo salvo: %s\n", ok ? "ok" : saveMensagemErro());
+    } else {
+        ok = carregaJogo("savegame.dat");
+        mostraAvisoPersistencia(ok ? (atalhoAlternativo ? "Jogo carregado (L)." : "Jogo carregado (F7).") :
+            saveNaoEncontrado() ? "Nenhum save encontrado. Pressione F6 ou K para salvar." :
+            "Falha ao carregar! Verifique o save e as permissoes.", TEMPO_AVISO_AGORA());
+        if (ok) limpaAlertaMundoExterno();
+        printf("Jogo carregado: %s\n", ok ? "ok" : "erro");
+    }
+}
+
+
 void especial(int tecla, int x, int y)
 {
     (void)x; (void)y;
@@ -3282,10 +3499,8 @@ void especial(int tecla, int x, int y)
     if (tecla == GLUT_KEY_F5 && estadoJogo == ESTADO_JOGANDO)
         modoCamera = (modoCamera == PRIMEIRA_PESSOA) ? TERCEIRA_PESSOA
                                                      : PRIMEIRA_PESSOA;
-    if (tecla == GLUT_KEY_F6 && estadoJogo == ESTADO_JOGANDO)
-        printf("Jogo salvo: %s\n", salvaJogo("savegame.dat") ? "ok" : "erro");
-    if (tecla == GLUT_KEY_F7 && estadoJogo == ESTADO_JOGANDO)
-        printf("Jogo carregado: %s\n", carregaJogo("savegame.dat") ? "ok" : "erro");
+    if (tecla == GLUT_KEY_F6 || tecla == GLUT_KEY_F7)
+        solicitaPersistencia(tecla == GLUT_KEY_F6, 0);
 }
 
 void especialSolto(int tecla, int x, int y)
@@ -3542,6 +3757,54 @@ int ultimoTempo = 0;    /* tempo da atualização anterior, em ms */
 float faseCaminhada = 0.0f;      /* radianos; avança com a distância andada */
 float amplitudeCaminhada = 0.0f; /* 0 parado, 1 andando; suaviza o balanço */
 
+/* O vetor e atualizado depois da colisao, inclusive durante a montaria. */
+static float deslocamentoRosaX, deslocamentoRosaZ;
+static void atualizaDirecaoRosa(float antesX, float antesZ)
+{
+    deslocamentoRosaX = jogadorX - antesX;
+    deslocamentoRosaZ = jogadorZ - antesZ;
+}
+static void direcaoRosa(float dx, float dz, float anguloOlhar, float *x, float *y)
+{
+    float tamanho = sqrtf(dx * dx + dz * dz);
+    if (tamanho <= 0.0001f) {
+        float rad = anguloOlhar * PI / 180.0f;
+        *x = sinf(rad); *y = cosf(rad);
+    } else {
+        *x = dx / tamanho; *y = -dz / tamanho;
+    }
+}
+
+
+/* Busca periodica da superficie de agua mais proxima da camera. */
+static void atualizaSomAguaAmbiente(float dt)
+{
+    static float espera = 0.0f, ax, ay, az;
+    static int temAgua = 0;
+    float x, y, z, dx, dy, dz;
+    posicaoDoOlho(&x, &y, &z);
+    direcaoDoRaio(&dx, &dy, &dz);
+    espera -= dt;
+    if (espera <= 0.0f) {
+        int ix, iz, iy, cx = (int)floorf(x), cz = (int)floorf(z);
+        float melhor = 1.0e30f;
+        temAgua = 0;
+        for (ix = cx - 12; ix <= cx + 12; ix++)
+            for (iz = cz - 12; iz <= cz + 12; iz++)
+                for (iy = ALTURA_MUNDO - 1; iy >= 0; iy--) {
+                    float distancia;
+                    if (!dentroDoMundo(ix, iy, iz) || blocoNoMundo(ix, iy, iz) != AGUA) continue;
+                    distancia = (ix + 0.5f - x) * (ix + 0.5f - x) +
+                                (iy + 0.5f - y) * (iy + 0.5f - y) +
+                                (iz + 0.5f - z) * (iz + 0.5f - z);
+                    if (distancia < melhor) { melhor = distancia; ax = ix + 0.5f; ay = iy + 0.5f; az = iz + 0.5f; temAgua = 1; }
+                    break;
+                }
+        espera = 0.25f;
+    }
+    audioAtualizaAguaAmbiente(1, x, y, z, dx, dy, dz, temAgua, ax, ay, az);
+}
+
 void atualiza(void)
 {
     int agora = glutGet(GLUT_ELAPSED_TIME);
@@ -3549,6 +3812,7 @@ void atualiza(void)
     /* No modo didático, o relógio fica congelado enquanto o jogo está
        pausado. Ao retornar, dt inclui toda a duração da pausa. */
     if (estadoJogo != ESTADO_JOGANDO) {
+        audioAtualizaAguaAmbiente(0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0);
         glutPostRedisplay();
         return;
     }
@@ -3561,6 +3825,7 @@ void atualiza(void)
     if (dt > DT_MAXIMO) dt = DT_MAXIMO;
 
     if (estadoJogo != ESTADO_JOGANDO) {
+        audioAtualizaAguaAmbiente(0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0);
         glutPostRedisplay();
         return;
     }
@@ -3657,14 +3922,29 @@ void atualiza(void)
                       teclas[' '] || especiais[GLUT_KEY_UP]);
         distanciaQueda = 0.0f;
     } else {
-        if ((teclas[' '] || especiais[GLUT_KEY_UP]) && estavaNoChao)
+        if ((teclas[' '] || especiais[GLUT_KEY_UP]) && estavaNoChao) {
             velocidadeVertical = VELOCIDADE_SALTO;
+            audioPular();
+        }
         velocidadeVertical -= GRAVIDADE * dt;
         if (velocidadeVertical < -VELOCIDADE_QUEDA)
             velocidadeVertical = -VELOCIDADE_QUEDA;
         moveJogador(mx * passo, velocidadeVertical * dt, mz * passo);
     }
+    atualizaDirecaoRosa(antesX, antesZ);
     atualizaChunks(jogadorX, jogadorZ, DISTANCIA_CARGA_CHUNK);
+    if (mundoExternoAtivo()) {
+        static int ultimoChunkX = 2147483647, ultimoChunkZ = 2147483647;
+        int cx = (int)floorf(jogadorX / CHUNK_LADO);
+        int cz = (int)floorf(jogadorZ / CHUNK_LADO);
+        if (cx != ultimoChunkX || cz != ultimoChunkZ) {
+            /* A margem inclui o mapa de 128 blocos, a visao e iluminacao. */
+            if (!liberaChunksDistantes(cx, cz, 6)) registraErroMundoExterno();
+            reconstroiLuzes();
+            marcaTodosChunksSujo();
+            ultimoChunkX = cx; ultimoChunkZ = cz;
+        }
+    }
     if (modoCamera == TERCEIRA_PESSOA) atualizaCameraTerceiraPessoa(dt);
 
     /* Se a colisão bloqueou o deslocamento vertical, zerar a velocidade
@@ -3675,6 +3955,7 @@ void atualiza(void)
     if (!estavaMontado && !estavaNoChao && jogadorY < antesY)
         distanciaQueda += antesY - jogadorY;
     if (!estavaMontado && !estavaNoChao && jogadorNoChao()) {
+        audioAterrissa(blocoApoioJogador());
         if (distanciaQueda > ALTURA_QUEDA_SEGURA) {
             vidaJogador -= (distanciaQueda - ALTURA_QUEDA_SEGURA) * 2.0f;
             audioDano();
@@ -3698,6 +3979,7 @@ void atualiza(void)
                            blocoNoMundo(px, py + 2, pz) == AGUA;
         audioAtualizaAgua(dentroDaAgua || montariaNaAgua());
     }
+    atualizaSomAguaAmbiente(dt);
     faseCaminhada += andou * FASE_POR_BLOCO;
     if (andou > 0.0f) amplitudeCaminhada += VELOCIDADE_AMPLITUDE * dt;
     else              amplitudeCaminhada -= VELOCIDADE_AMPLITUDE * dt;
@@ -3948,9 +4230,9 @@ static void desenhaMarcadoresMapa(float mapaX, float mapaY, float mapaLado,
         unsigned tentativa;
         if (i == 0) { wx = jogadorX; wz = jogadorZ; }
         else if (!posicaoAnimalMapa(tipos[i], &wx, &wz)) continue;
-        if (wx < 0 || wx >= LADO || wz < 0 || wz >= LADO) continue;
-        realX = mapaX + (wx / LADO - inicioMapaX) * zoomMapa * mapaLado;
-        realY = mapaY + (1.0f - (wz / LADO - inicioMapaZ) * zoomMapa) * mapaLado;
+        if (wx < origemMapaX || wx >= origemMapaX + LADO || wz < origemMapaZ || wz >= origemMapaZ + LADO) continue;
+        realX = mapaX + ((wx - origemMapaX) / LADO - inicioMapaX) * zoomMapa * mapaLado;
+        realY = mapaY + (1.0f - ((wz - origemMapaZ) / LADO - inicioMapaZ) * zoomMapa) * mapaLado;
         if (realX < mapaX || realX > mapaX + mapaLado ||
             realY < mapaY || realY > mapaY + mapaLado) continue;
         for (tentativa = 0; tentativa < sizeof(offsets) / sizeof(offsets[0]); tentativa++) {
@@ -4817,6 +5099,8 @@ static void desenhaInstrucoes(void)
         { "+ / -",              "aproximar ou afastar" },
         { "Roda",               "selecionar item" },
         { "1 a 9",              "selecionar espaco da barra" },
+        { "F6 ou K",           "salvar o jogo" },
+        { "F7 ou L",           "carregar o jogo salvo" },
         { "ESC",                "abrir pausa ou voltar" },
         { "Q (menu)",           "sair do jogo" }
     };
@@ -4827,12 +5111,14 @@ static void desenhaInstrucoes(void)
     float painelY;
     float painelW = larguraJanela < 868 ? larguraJanela - 48.0f : 820.0f;
     float painelX = (larguraJanela - painelW) / 2.0f;
+    void *fonteLinha = FONTE;
 
     /* Reduz o espaçamento em janelas baixas para que a lista inteira,
        incluindo ESC e Q, permaneça dentro do fundo escurecido. */
     if (painelH > alturaJanela - 24.0f) {
         espacamento = (alturaJanela - 124.0f) / (totalLinhas - 1);
-        if (espacamento < 18.0f) espacamento = 18.0f;
+        if (espacamento < 18.0f) fonteLinha = GLUT_BITMAP_HELVETICA_12;
+        if (espacamento < 12.0f) espacamento = 12.0f;
         painelH = 100.0f + (totalLinhas - 1) * espacamento;
     }
     painelY = (alturaJanela - painelH) / 2.0f;
@@ -4851,11 +5137,86 @@ static void desenhaInstrucoes(void)
     for (i = 0; i < totalLinhas; i++) {
         float y = painelY + painelH - 75.0f - i * espacamento;
         glColor3f(1.0f, 0.86f, 0.30f);
-        escreve(FONTE, painelX + 28.0f, y, linhas[i][0]);
+        escreve(fonteLinha, painelX + 28.0f, y, linhas[i][0]);
         glColor3f(0.92f, 0.92f, 0.92f);
-        escreve(FONTE, painelX + 220.0f, y, linhas[i][1]);
+        escreve(fonteLinha, painelX + 220.0f, y, linhas[i][1]);
     }
 
+}
+
+/* Posicoes comuns aos paineis, para nao sobrepor em janelas estreitas. */
+typedef struct {
+    float objetivoX, objetivoTopo, objetivoLargura, objetivoAltura;
+    float rosaX, rosaTopo, rosaLado, alturaSuperior, larguraSuperior;
+    int objetivoVertical;
+} LayoutHudSuperior;
+static LayoutHudSuperior calculaLayoutHudSuperior(int largura, int altura)
+{
+    LayoutHudSuperior l;
+    float ladoDisponivel = fmaxf(1.0f, (float)largura - 16.0f);
+    l.objetivoVertical = largura < 220;
+    l.objetivoLargura = fminf(l.objetivoVertical ? 132.0f : 264.0f, ladoDisponivel);
+    l.objetivoAltura = l.objetivoVertical ? 132.0f : 70.0f;
+    l.objetivoX = largura - l.objetivoLargura - 8.0f;
+    l.objetivoTopo = altura - 8.0f;
+    l.rosaLado = fminf(70.0f, ladoDisponivel);
+    if (l.objetivoX - 8.0f - l.rosaLado >= 8.0f) {
+        l.rosaX = l.objetivoX - 8.0f - l.rosaLado;
+        l.rosaTopo = l.objetivoTopo;
+        l.alturaSuperior = fmaxf(l.objetivoAltura, l.rosaLado);
+        l.larguraSuperior = l.objetivoLargura + 8.0f + l.rosaLado;
+    } else {
+        l.rosaX = largura - 8.0f - l.rosaLado;
+        l.rosaTopo = l.objetivoTopo - l.objetivoAltura - 8.0f;
+        l.alturaSuperior = l.objetivoAltura + 8.0f + l.rosaLado;
+        l.larguraSuperior = fmaxf(l.objetivoLargura, l.rosaLado);
+    }
+    return l;
+}
+
+/* N fica no topo; o vetor da seta usa +X para leste e -Z para norte. */
+static void desenhaRosaDosVentos(const LayoutHudSuperior *l)
+{
+    float lado = l->rosaLado, cx = l->rosaX + lado * 0.5f;
+    float cy = l->rosaTopo - lado * 0.5f, r = lado * 0.29f, dx, dy;
+    int i;
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(0.03f, 0.05f, 0.08f, 0.84f);
+    retangulo(l->rosaX, l->rosaTopo - lado, l->rosaX + lado, l->rosaTopo);
+    glDisable(GL_BLEND);
+    glLineWidth(1.0f); glColor3f(0.61f, 0.76f, 0.82f);
+    glBegin(GL_LINE_LOOP);
+    for (i = 0; i < 32; i++) {
+        float a = 2.0f * PI * i / 32.0f;
+        glVertex2f(cx + r * cosf(a), cy + r * sinf(a));
+    }
+    glEnd();
+    /* Pontas discretas fixas, inspiradas na rosa classica. */
+    glColor3f(0.24f, 0.39f, 0.46f);
+    glBegin(GL_TRIANGLES);
+    for (i = 0; i < 8; i++) {
+        float a = 2.0f * PI * i / 8.0f, c = cosf(a), s = sinf(a);
+        float comprimento = (i % 2 == 0 ? 0.82f : 0.55f) * r;
+        glVertex2f(cx + c * comprimento, cy + s * comprimento);
+        glVertex2f(cx - s * r * 0.10f, cy + c * r * 0.10f);
+        glVertex2f(cx + s * r * 0.10f, cy - c * r * 0.10f);
+    }
+    glEnd();
+    glColor3f(0.94f, 0.96f, 0.98f);
+    desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_10, cx, cy + lado * 0.36f, "N");
+    desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_10, cx, cy - lado * 0.46f, "S");
+    desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_10, cx - lado * 0.40f, cy - 3.0f, "O");
+    desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_10, cx + lado * 0.40f, cy - 3.0f, "L");
+    direcaoRosa(deslocamentoRosaX, deslocamentoRosaZ, yaw, &dx, &dy);
+    glColor3f(0.26f, 0.87f, 1.0f);
+    glBegin(GL_TRIANGLES);
+    glVertex2f(cx + dx * r * 0.88f, cy + dy * r * 0.88f);
+    glVertex2f(cx - dx * r * 0.34f - dy * r * 0.22f, cy - dy * r * 0.34f + dx * r * 0.22f);
+    glVertex2f(cx - dx * r * 0.34f + dy * r * 0.22f, cy - dy * r * 0.34f - dx * r * 0.22f);
+    glEnd();
+    glPopAttrib();
 }
 
 /* Retratos pequenos, desenhados em pixels para combinar com a HUD. */
@@ -4877,12 +5238,10 @@ static void desenhaIconeObjetivo(int tipo, float x, float y, float lado)
 
 static void desenhaPainelObjetivo(void)
 {
-    const int vertical = larguraJanela < 220;
-    float largura = fminf(vertical ? 132.0f : 264.0f,
-                          fmaxf(1.0f, larguraJanela - 16.0f));
-    float altura = vertical ? 132.0f : 70.0f;
-    float x = larguraJanela - largura - 8.0f;
-    float topo = alturaJanela - 8.0f;
+    LayoutHudSuperior layout = calculaLayoutHudSuperior(larguraJanela, alturaJanela);
+    int vertical = layout.objetivoVertical;
+    float largura = layout.objetivoLargura, altura = layout.objetivoAltura;
+    float x = layout.objetivoX, topo = layout.objetivoTopo;
     int i;
 
     glDisable(GL_TEXTURE_2D);
@@ -4921,9 +5280,8 @@ static void desenhaInformacoes(void)
 {
     char textos[4][96];
     const char *nomeBioma;
-    float larguraObjetivo = fminf(larguraJanela < 220 ? 132.0f : 264.0f,
-                                 fmaxf(1.0f, larguraJanela - 16.0f));
-    float disponivel = larguraJanela - larguraObjetivo - 24.0f;
+    LayoutHudSuperior layout = calculaLayoutHudSuperior(larguraJanela, alturaJanela);
+    float disponivel = larguraJanela - layout.larguraSuperior - 24.0f;
     float painelX = 8.0f, topo = alturaJanela - 8.0f, largura, altura;
     float espacamento;
     void *fonte;
@@ -4948,7 +5306,7 @@ static void desenhaInformacoes(void)
     /* Empilha os painéis quando não há largura suficiente lado a lado. */
     if (disponivel < 280.0f) {
         disponivel = larguraJanela - 16.0f;
-        topo -= (larguraJanela < 220 ? 132.0f : 70.0f) + 8.0f;
+        topo -= layout.alturaSuperior + 8.0f;
     }
     largura = fminf(350.0f, fmaxf(1.0f, disponivel));
     fonte = FONTE;
@@ -4969,6 +5327,7 @@ static void desenhaInformacoes(void)
         escreve(fonte, painelX + 10.0f, topo - 24.0f - (i + 1) * espacamento, textos[i]);
     }
     desenhaPainelObjetivo();
+    desenhaRosaDosVentos(&layout);
 }
 
 void movimentoInterface(int x, int y)
@@ -4988,6 +5347,7 @@ void movimentoInterface(int x, int y)
 
 void desenhaInterface(void)
 {
+    atualizaAvisoPersistencia(TEMPO_AVISO_AGORA());
     if (estadoJogo == ESTADO_MORTE) {
         float painelW = fminf(520.0f, fmaxf(1.0f, larguraJanela - 24.0f));
         float painelH = fminf(400.0f, fmaxf(1.0f, alturaJanela - 24.0f));
@@ -5162,6 +5522,17 @@ void desenha(void)
     desenhaSelecaoBloco();
     iniciaInterface();
     desenhaInterface();
+    if (avisoPersistencia || (estadoJogo == ESTADO_JOGANDO && mundoExternoTemAlerta())) {
+        const char *aviso = avisoPersistencia ? avisoPersistencia : "Erro de acesso ao mundo! Alteracoes podem nao ter sido gravadas.";
+        float larguraAviso = (float)larguraTexto(FONTE, aviso) + 16.0f;
+        glDisable(GL_TEXTURE_2D); glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0.0f, 0.0f, 0.0f, 0.80f);
+        retangulo((larguraJanela - larguraAviso) * 0.5f, alturaJanela - 30.0f,
+                  (larguraJanela + larguraAviso) * 0.5f, alturaJanela - 5.0f);
+        glDisable(GL_BLEND); glColor3f(1.0f, 0.55f, 0.38f);
+        desenhaTextoCentralizado(FONTE, larguraJanela * 0.5f, alturaJanela - 24.0f, aviso);
+    }
     terminaInterface();
 
     /* desenhamos num buffer escondido; aqui ele troca de lugar com o que
@@ -5280,6 +5651,10 @@ int main(int argc, char **argv)
 
     inicializaChunks();                     /* prepara as regiões do mundo */
     construirMundo();                       /* preenche a matriz, uma vez só */
+    if (!iniciaSessaoChunks(128)) {
+        fprintf(stderr, "Falha ao iniciar armazenamento do mundo por chunks.\n");
+        return 1;
+    }
     printf("Seed do mundo: %u\n", sementeMundo);
     iniciaInventario();                     /* estoque inicial da barra */
     inicializaAudio();                      /* abre os WAVs antes dos eventos */

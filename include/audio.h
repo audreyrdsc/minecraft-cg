@@ -4,6 +4,9 @@
 void inicializaAudio(void);
 void audioQuebra(void);
 void audioQuebraBloco(int tipo);
+void audioColocaBloco(int tipo);
+void audioPular(void);
+void audioAterrissa(int tipo);
 void audioColeta(void);
 void audioDano(void);
 void audioAtaque(void);
@@ -14,6 +17,8 @@ void audioZumbiMorreu(void);
 void audioComer(void);
 void audioAtualizaPassos(float dt, int andando, int blocoApoio);
 void audioAtualizaAgua(int dentroDaAgua);
+void audioAtualizaAguaAmbiente(int ativo, float x, float y, float z, float dx, float dy, float dz,
+                              int temAgua, float ax, float ay, float az);
 void audioAtualizaNoite(float tempoMundo, float duracaoDia);
 void audioSpawnZumbi(void);
 void audioAlertaCachorro(void);

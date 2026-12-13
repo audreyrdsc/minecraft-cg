@@ -8,6 +8,7 @@
 
 #include <math.h>
 #include "../include/effects.h"
+#include "../include/blocks.h"
 #include "../include/worldgen.h"
 
 #define MAX_CHUVA 96
@@ -25,6 +26,7 @@ typedef struct {
     float x, y, z;
     float vx, vy, vz;
     float vida;
+    float r, g, b;
     int ativo;
 } Particula;
 
@@ -93,7 +95,18 @@ static void atualizaChuva(float dt)
 void emiteParticulasBloco(float x, float y, float z, int tipo)
 {
     int i, criadas = 0;
-    (void)tipo;
+    float r = 0.78f, g = 0.58f, b = 0.26f;
+
+    switch (tipo) {
+        case GRAMA: case FOLHA: r = 0.35f; g = 0.68f; b = 0.25f; break;
+        case PEDRA: case MINERIO_CARVAO: case MINERIO_FERRO:
+            r = 0.55f; g = 0.55f; b = 0.55f; break;
+        case AREIA: r = 0.85f; g = 0.79f; b = 0.53f; break;
+        case NEVE: r = 0.95f; g = 0.97f; b = 1.0f; break;
+        case FOLHA_CEREJEIRA: r = 0.95f; g = 0.57f; b = 0.70f; break;
+        case VIDRO: case VIDRO_AZUL: r = 0.55f; g = 0.80f; b = 0.95f; break;
+        default: break;
+    }
 
     for (i = 0; i < MAX_PARTICULAS && criadas < 8; i++) {
         if (!particulas[i].ativo) {
@@ -106,6 +119,7 @@ void emiteParticulasBloco(float x, float y, float z, int tipo)
             p->vy = 1.5f + aleatorio() * 2.0f;
             p->vz = (aleatorio() - 0.5f) * 3.0f;
             p->vida = 0.35f + aleatorio() * 0.35f;
+            p->r = r; p->g = g; p->b = b;
             criadas++;
         }
     }
@@ -135,7 +149,13 @@ void atualizaEfeitos(float dt)
 void desenhaEfeitos(void)
 {
     int i;
+    GLfloat vista[16];
+    /* As duas linhas da matriz de vista definem os eixos da camera. */
+    glGetFloatv(GL_MODELVIEW_MATRIX, vista);
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_POINT_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_TEXTURE_2D);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
 
     if (chuvaAtiva) {
         if (estaNevando()) {
@@ -159,12 +179,19 @@ void desenhaEfeitos(void)
         }
     }
 
-    glPointSize(4.0f);
-    glColor3f(0.78f, 0.58f, 0.26f);
-    glBegin(GL_POINTS);
+    glBegin(GL_QUADS);
     for (i = 0; i < MAX_PARTICULAS; i++)
-        if (particulas[i].ativo)
-            glVertex3f(particulas[i].x, particulas[i].y, particulas[i].z);
+        if (particulas[i].ativo) {
+            Particula *p = &particulas[i];
+            const float tamanho = 0.055f;
+            float dx = vista[0] * tamanho, dy = vista[4] * tamanho, dz = vista[8] * tamanho;
+            float ux = vista[1] * tamanho, uy = vista[5] * tamanho, uz = vista[9] * tamanho;
+            glColor3f(p->r, p->g, p->b);
+            glVertex3f(p->x - dx - ux, p->y - dy - uy, p->z - dz - uz);
+            glVertex3f(p->x + dx - ux, p->y + dy - uy, p->z + dz - uz);
+            glVertex3f(p->x + dx + ux, p->y + dy + uy, p->z + dz + uz);
+            glVertex3f(p->x - dx + ux, p->y - dy + uy, p->z - dz + uz);
+        }
     glEnd();
-    glPointSize(1.0f);
+    glPopAttrib();
 }

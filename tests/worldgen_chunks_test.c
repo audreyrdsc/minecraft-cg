@@ -1,9 +1,18 @@
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
+#include <string.h>
 #include "../include/chunks.h"
+#include "../include/chunk_cache.h"
 #include "../include/world.h"
 #include "../include/worldgen.h"
 #include "../include/blocks.h"
+
+static int gravaInalterado(void *contexto, int x, int z, const unsigned char *dados)
+{
+    (void)contexto; (void)x; (void)z; (void)dados;
+    return 1;
+}
 
 int main(void)
 {
@@ -12,6 +21,43 @@ int main(void)
     int diferentes = 0, lagos = 0, cerejeiras = 0;
     int x, z;
     static unsigned char pixels[MAPA_RESOLUCAO * MAPA_RESOLUCAO * 3];
+    static unsigned char legado[64 * ALTURA_MUNDO * 64];
+
+    /* Tipos visuais preservam a distribuicao antiga para todas as versoes,
+       inclusive nas fronteiras e nos quatro quadrantes. */
+    {
+        int contagem[4] = {0, 0, 0, 0}, versao;
+        defineSementeMundo(20261119u);
+        for (x = -64; x <= 64; x++) for (z = -64; z <= 64; z++) {
+            unsigned int h = (unsigned int)x * 374761393u ^ (unsigned int)z * 668265263u ^ sementeMundo;
+            int esperado = h % 5u ? PLANTA_NENHUMA : FLOR_VERMELHA + ((h >> 8) % 3u);
+            TipoPlanta primeiro = tipoPlantaProcedural(x, z);
+            assert((int)primeiro == esperado && primeiro == tipoPlantaProcedural(x, z));
+            contagem[primeiro]++;
+        }
+        for (x = 0; x < 4; x++) assert(contagem[x] > 0);
+        {
+            TipoPlanta anterior = tipoPlantaProcedural(-16, -1);
+            for (versao = 0; versao <= 5; versao++) {
+                defineVersaoGerador(versao);
+                assert(tipoPlantaProcedural(-16, -1) == anterior);
+            }
+        }
+        defineVersaoGerador(2);
+    }
+
+    assert(coordenadaChunk(-17) == -2 && coordenadaLocalChunk(-17) == 15);
+    assert(coordenadaChunk(-16) == -1 && coordenadaLocalChunk(-16) == 0);
+    assert(coordenadaChunk(-1) == -1 && coordenadaLocalChunk(-1) == 15);
+    assert(coordenadaChunk(0) == 0 && coordenadaLocalChunk(0) == 0);
+    assert(coordenadaChunk(16) == 1 && coordenadaLocalChunk(16) == 0);
+    assert(coordenadaLocalChunk(INT_MIN) >= 0 && coordenadaLocalChunk(INT_MIN) < CHUNK_LADO);
+    assert(coordenadaLocalChunk(INT_MAX) >= 0 && coordenadaLocalChunk(INT_MAX) < CHUNK_LADO);
+    legado[(7 * ALTURA_MUNDO + 3) * 64 + 11] = PEDRA;
+    colocaBloco(VIDRO, 100, 3, 1);
+    assert(restauraMundoBase(legado, 64));
+    assert(blocoNoMundo(7, 3, 11) == PEDRA);
+    assert(blocoNoMundo(100, 3, 1) == VIDRO);
 
     /* O mapa deriva dos blocos reais e ignora objetos pequenos acima do solo. */
     colocaBloco(GRAMA, 2, 2, 3);
@@ -51,6 +97,26 @@ int main(void)
     }
 
     defineSementeMundo(12345u);
+    {
+        int antigo[16][16], novo[16][16], mudou = 0;
+        defineVersaoGerador(0);
+        for (x = 0; x < 16; x++)
+            for (z = 0; z < 16; z++) antigo[x][z] = alturaProcedural(x, z);
+        defineVersaoGerador(1);
+        for (x = 0; x < 16; x++)
+            for (z = 0; z < 16; z++) {
+                novo[x][z] = alturaProcedural(x, z);
+                assert(novo[x][z] >= 0 && novo[x][z] <= 8);
+                if (novo[x][z] != antigo[x][z]) mudou = 1;
+            }
+        assert(mudou);
+        defineVersaoGerador(0);
+        for (x = 0; x < 16; x++)
+            for (z = 0; z < 16; z++) assert(alturaProcedural(x, z) == antigo[x][z]);
+        defineVersaoGerador(1);
+        for (x = 0; x < 16; x++)
+            for (z = 0; z < 16; z++) assert(alturaProcedural(x, z) == novo[x][z]);
+    }
     alturaA = alturaProcedural(23, 41);
     biomaA = biomaProcedural(23, 41);
     cavernaA = cavernaProcedural(23, 4, 41);
@@ -76,6 +142,89 @@ int main(void)
             if (biomaProcedural(x, z) == 4) cerejeiras++;
         }
     assert(lagos > 0 && cerejeiras > 0);
+    defineVersaoGerador(2);
+    lagos = 0;
+    for (x = 70; x < 126; x++) for (z = 70; z < 126; z++) {
+        int atual = alturaProcedural(x, z);
+        int dx = alturaProcedural(x + 1, z) - atual;
+        int dz = alturaProcedural(x, z + 1) - atual;
+        assert(dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1);
+        if (atual == 0) lagos++;
+    }
+    assert(lagos > 0);
+    {
+        unsigned char a[CHUNK_BLOCOS], b[CHUNK_BLOCOS], repetido[CHUNK_BLOCOS];
+        int cx, cz, achouCopa = 0;
+        assert(geraChunkProcedural(NULL, -2, 3, a));
+        assert(geraChunkProcedural(NULL, 5, -4, b));
+        assert(geraChunkProcedural(NULL, -2, 3, repetido));
+        assert(memcmp(a, repetido, CHUNK_BLOCOS) == 0);
+        assert(!geraChunkProcedural(NULL, INT_MAX, 0, b));
+        for (cx = -5; cx <= 5 && !achouCopa; cx++)
+            for (cz = -5; cz <= 5 && !achouCopa; cz++) {
+                int y, localZ;
+                assert(geraChunkProcedural(NULL, cx, cz, a));
+                assert(geraChunkProcedural(NULL, cx + 1, cz, b));
+                for (localZ = 2; localZ < CHUNK_LADO - 2 && !achouCopa; localZ++)
+                    for (y = 3; y < ALTURA_MUNDO - 5; y++) {
+                        size_t tronco = ((CHUNK_LADO - 1) * ALTURA_MUNDO + y) * CHUNK_LADO + localZ;
+                        size_t folha = ((size_t)(y + 4) * CHUNK_LADO) + localZ;
+                        if ((a[tronco] == TRONCO && b[folha] == FOLHA) ||
+                            (a[tronco] == TRONCO_CEREJEIRA && b[folha] == FOLHA_CEREJEIRA)) {
+                            achouCopa = 1; break;
+                        }
+                    }
+            }
+        assert(achouCopa);
+        {
+            ChunkCache *cache = criaChunkCache(1, NULL, gravaInalterado, geraChunkProcedural, NULL);
+            unsigned char bloco, anterior;
+            assert(cache);
+            assert(leChunkCache(cache, -17, 3, 15, &anterior));
+            assert(leChunkCache(cache, 48, 3, -17, &bloco));
+            assert(leChunkCache(cache, -17, 3, 15, &bloco) && bloco == anterior);
+            assert(destroiChunkCache(cache));
+        }
+    }
+    {
+        static unsigned char originais[9][CHUNK_BLOCOS];
+        unsigned char borda[4][LADO], repetido[CHUNK_BLOCOS];
+        int i, cx, cz, lado;
+        memset(borda, 4, sizeof(borda));
+        assert(defineBordaGerador(LADO, borda));
+        defineVersaoGerador(3);
+        assert(alturaProcedural(-1, 40) == 4 && alturaProcedural(128, 40) == 4);
+        assert(alturaProcedural(40, -1) == 4 && alturaProcedural(40, 128) == 4);
+        for (i = 0; i < 9; ++i) {
+            cx = i % 3 - 1; cz = i / 3 - 1;
+            assert(geraChunkProcedural(NULL, cx, cz, originais[i]));
+        }
+        for (i = 8; i >= 0; --i) {
+            cx = i % 3 - 1; cz = i / 3 - 1;
+            assert(geraChunkProcedural(NULL, cx, cz, repetido));
+            assert(memcmp(originais[i], repetido, CHUNK_BLOCOS) == 0);
+        }
+        {
+            unsigned char oeste[CHUNK_BLOCOS], leste[CHUNK_BLOCOS];
+            int achou = 0, y, localZ;
+            for (cx = -10; cx < -1 && !achou; ++cx)
+                for (cz = -10; cz < -1 && !achou; ++cz) {
+                    assert(geraChunkProcedural(NULL, cx + 1, cz, leste));
+                    assert(geraChunkProcedural(NULL, cx, cz, oeste));
+                    for (localZ = 2; localZ < CHUNK_LADO - 2 && !achou; ++localZ)
+                        for (y = 3; y < ALTURA_MUNDO - 5; ++y) {
+                            size_t tronco = ((CHUNK_LADO - 1) * ALTURA_MUNDO + y) * CHUNK_LADO + localZ;
+                            size_t folha = ((size_t)(y + 4) * CHUNK_LADO) + localZ;
+                            if ((oeste[tronco] == TRONCO && leste[folha] == FOLHA) ||
+                                (oeste[tronco] == TRONCO_CEREJEIRA && leste[folha] == FOLHA_CEREJEIRA)) { achou = 1; break; }
+                        }
+                }
+            assert(achou);
+        }
+        lado = alturaProcedural(-50, -50);
+        defineVersaoGerador(2);
+        assert(lado == alturaProcedural(-50, -50));
+    }
     assert(LADO == 128 && NUM_CHUNKS_X == 8 && NUM_CHUNKS_Z == 8);
     assert(biomaProcedural(26, 7) == 4);
     assert(biomaProcedural(30, 42) == 0 && alturaProcedural(30, 42) == 3);

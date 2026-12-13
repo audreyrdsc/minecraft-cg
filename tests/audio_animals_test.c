@@ -1,75 +1,69 @@
-/* Executar um binario temporario na raiz para encontrar assets/audio. */
+/* Motor sem dispositivo para testar a logica e as vozes em qualquer plataforma. */
+#define MCG_AUDIO_TESTE_SEM_DISPOSITIVO
 #include "../src/audio.c"
 #include <assert.h>
 
 int main(void)
 {
-#ifdef _WIN32
+    EfeitoAudio *dano;
+    float amostras[2048 * 2];
+    int i, audivel = 0;
     inicializaAudio();
-    assert(latidoDisponivel);
-    audioAlertaCachorro();
-    assert(latidoTocando && latidosPendentes == 0);
-    audioAlertaCachorro();
-    assert(latidosPendentes == 1);
-    /* Simula o fim do primeiro buffer sem depender da latencia do dispositivo. */
-    waveOutReset(buscaEfeito("sndDog")->saida);
-    audioAtualizaLatidos();
-    assert(latidoTocando && latidosPendentes == 0);
-    audioMontaria();
-    assert(buscaEfeito("sndHorse") &&
-           !(buscaEfeito("sndHorse")->buffer.dwFlags & WHDR_DONE));
-    assert(buscaEfeito("sndHorseAngry"));
-    audioCavaloProximo();
-    assert(!(buscaEfeito("sndHorseAngry")->buffer.dwFlags & WHDR_DONE));
-    assert(buscaEfeito("sndPig"));
-    audioPorcoProximo();
-    assert(!(buscaEfeito("sndPig")->buffer.dwFlags & WHDR_DONE));
-    assert(buscaEfeito("sndWalk") && buscaEfeito("sndWalkOther") && buscaEfeito("sndGlass"));
-    assert(buscaEfeito("sndWater"));
-    audioAtualizaAgua(0);
-    audioAtualizaAgua(1);
-    assert(estavaNaAgua && !(buscaEfeito("sndWater")->buffer.dwFlags & WHDR_DONE));
-    waveOutReset(buscaEfeito("sndWater")->saida);
-    audioAtualizaAgua(1);
-    assert(buscaEfeito("sndWater")->buffer.dwFlags & WHDR_DONE);
-    audioAtualizaAgua(0);
-    audioAtualizaAgua(1);
-    assert(!(buscaEfeito("sndWater")->buffer.dwFlags & WHDR_DONE));
-    audioAtualizaPassos(0.0f, 1, GRAMA);
-    assert(!(buscaEfeito("sndWalk")->buffer.dwFlags & WHDR_DONE));
-    assert(tempoProximoPasso == 0.50f);
-    {
-        int tipos[] = { GRAMA, PEDRA, TERRA, AREIA, NEVE, TRONCO, TRONCO_CEREJEIRA };
-        unsigned i;
-        for (i = 0; i < sizeof(tipos) / sizeof(tipos[0]); i++) {
-            assert(usaSomPassoGrama(tipos[i]));
-            audioAtualizaPassos(0.0f, 0, VAZIO);
-            audioAtualizaPassos(0.0f, 1, tipos[i]);
-            assert(tempoProximoPasso == 0.50f);
-        }
+    assert(motorDisponivel && latidoDisponivel);
+    /* Os arquivos de cada material e acao devem estar disponiveis, e
+       sucessivos disparos nao repetem a mesma variante. */
+    for (i = 0; i < (int)NUM_GRUPOS; i++) {
+        int j, anterior;
+        for (j = 0; j < 3; j++) assert(grupos[i].variantes[j].quantidade == VOZES_POR_EFEITO);
+        assert(tocaGrupo(i)); anterior = grupos[i].ultima;
+        assert(tocaGrupo(i) && grupos[i].ultima != anterior);
     }
-    audioAtualizaPassos(0.0f, 0, VAZIO);
-    audioAtualizaPassos(0.0f, 1, VIDRO);
-    assert(!(buscaEfeito("sndWalkOther")->buffer.dwFlags & WHDR_DONE));
-    assert(tempoProximoPasso == 0.38f);
+    assert(materialAudio(GRAMA) == 0 && materialAudio(PEDRA) == 1);
+    assert(materialAudio(TRONCO_CEREJEIRA) == 2 && materialAudio(AREIA) == 3);
+    assert(materialAudio(NEVE) == 4 && materialAudio(VIDRO_AZUL) == 5);
+    audioColocaBloco(PEDRA); assert(grupos[13].ultima >= 0);
+    audioQuebraBloco(AREIA); assert(grupos[9].ultima >= 0);
+    audioPular(); assert(grupos[18].ultima >= 0);
+    audioColeta(); assert(grupos[19].ultima >= 0);
+    audioAterrissa(NEVE); assert(grupos[4].ultima >= 0);
+    assert(aguaAmbienteDisponivel);
+    audioAtualizaAguaAmbiente(1, 1, 2, 3, 0, 0, -1, 1, 5, 6, 7);
+    assert(aguaAmbienteTocando && ma_sound_get_position(&aguaAmbiente).x == 5.0f);
+    audioAtualizaAguaAmbiente(0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0);
+    assert(!aguaAmbienteTocando);
+    dano = buscaEfeito("sndDamage");
+    assert(dano && dano->quantidade == VOZES_POR_EFEITO);
+    audioAtaque(); audioAtaque();
+    assert(ma_sound_is_playing(&dano->vozes[0]));
+    assert(ma_sound_is_playing(&dano->vozes[1]));
+    audioAtaque(); audioAtaque();
+    assert(dano->proxima == 0);
+    audioAtaque(); /* cinco disparos: a primeira das quatro vozes e reutilizada */
+    assert(dano->proxima == 1);
+    for (i = 0; i < VOZES_POR_EFEITO; ++i)
+        assert(ma_sound_is_playing(&dano->vozes[i]));
+    audioDano();
+    assert(efeitoTocando("sndHurt") && efeitoTocando("sndDamage"));
+    assert(ma_engine_read_pcm_frames(&motor, amostras, 2048, NULL) == MA_SUCCESS);
+    for (i = 0; i < 2048 * 2; i++)
+        if (amostras[i] > 0.00001f || amostras[i] < -0.00001f) { audivel = 1; break; }
+    assert(audivel);
+    audioAlertaCachorro(); audioAlertaCachorro();
+    assert(latidoTocando && latidosPendentes == 1);
+    paraEfeito("sndDog"); audioAtualizaLatidos();
+    assert(latidoTocando && latidosPendentes == 0);
+    audioAtualizaAgua(0); audioAtualizaAgua(1);
+    assert(estavaNaAgua && efeitoTocando("sndWater"));
+    audioAtualizaPassos(0, 1, GRAMA);
+    assert(tempoProximoPasso == 0.50f && ma_sound_is_playing(&grupos[0].variantes[grupos[0].ultima].vozes[0]));
+    audioAtualizaPassos(0, 0, VAZIO); audioAtualizaPassos(0, 1, VIDRO);
+    assert(tempoProximoPasso == 0.50f && ma_sound_is_playing(&grupos[5].variantes[grupos[5].ultima].vozes[0]));
     audioAtualizaGalope(1); assert(indiceGalope == 0);
-    waveOutReset(buscaEfeito("sndGallop1")->saida);
-    audioAtualizaGalope(1); assert(indiceGalope == 1);
-    waveOutReset(buscaEfeito("sndGallop2")->saida);
-    audioAtualizaGalope(1); assert(indiceGalope == 2);
-    waveOutReset(buscaEfeito("sndGallop3")->saida);
-    audioAtualizaGalope(1); assert(indiceGalope == 3);
-    waveOutReset(buscaEfeito("sndGallop4")->saida);
-    audioAtualizaGalope(1); assert(indiceGalope == 0);
+    paraEfeito("sndGallop1"); audioAtualizaGalope(1); assert(indiceGalope == 1);
     audioAtualizaGalope(0); assert(indiceGalope == -1);
-    assert(buscaEfeito("sndZombieFire"));
     audioAtualizaFogoZumbi(1); assert(fogoZumbiTocando);
-    waveOutReset(buscaEfeito("sndZombieFire")->saida);
-    audioAtualizaFogoZumbi(1);
-    assert(fogoZumbiTocando && !(buscaEfeito("sndZombieFire")->buffer.dwFlags & WHDR_DONE));
-    audioAtualizaFogoZumbi(0);
-    assert(!fogoZumbiTocando && (buscaEfeito("sndZombieFire")->buffer.dwFlags & WHDR_DONE));
+    audioAtualizaFogoZumbi(0); assert(!fogoZumbiTocando && !efeitoTocando("sndZombieFire"));
+    encerraAudio();
     puts("audio_animals_test: OK");
-#endif
     return 0;
 }
