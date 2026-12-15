@@ -298,6 +298,8 @@ typedef struct {
 static GLuint listasChunks[NUM_CHUNKS_X][NUM_CHUNKS_Z][2];
 static int listasChunksInicializadas = 0;
 static int epocaLuzDasListas = -1;
+static int epocaChunk[NUM_CHUNKS_X][NUM_CHUNKS_Z];
+static int orcamentoLuzChunks;
 typedef struct {
     GLuint base;
     int ativo, x, z, epoca;
@@ -338,6 +340,7 @@ extern int slotSelecionadoInventario;
 #include "include/entities.h"
 #include "include/world.h"
 #include "include/world_chunks.h"
+#include "include/chunk_cache.h"
 #include "include/worldgen.h"
 #include "include/save.h"
 #include "include/effects.h"
@@ -874,10 +877,12 @@ static void inicializaShaderCeu(void)
         "    float escala = 5.0 + hash(vec2(fi + 31.0, 3.0)) * 4.0;\n"
         "    float dx = fract(longitude - centroX + 0.5) - 0.5;\n"
         "    float dy = latitude - centroY;\n"
+        "    float bordaNuvem = 1.0 - smoothstep(0.34, 0.58, length(vec2(dx * 2.3, dy * 3.0)));\n"
+        "    if (bordaNuvem > 0.0) {\n"
         "    vec2 uvNuvem = vec2(dx * escala, dy * escala * 2.0);\n"
         "    float forma = fbm(uvNuvem + vec2(fi * 9.3, fi * 3.7));\n"
-        "    float bordaNuvem = 1.0 - smoothstep(0.34, 0.58, length(vec2(dx * 2.3, dy * 3.0)));\n"
         "    nuvens = max(nuvens, smoothstep(0.30, 0.53, forma) * bordaNuvem);\n"
+        "  }\n"
         "  }\n"
         "  float faixaNuvem = smoothstep(0.10, 0.38, dir.y) * (1.0 - smoothstep(0.78, 0.96, dir.y));\n"
         "  float alfaNuvem = nuvens * faixaNuvem * mix(0.14, 0.80, dia);\n"
@@ -1406,6 +1411,7 @@ static void constroiListaChunk(int chunkX, int chunkZ)
         glEndList();
     }
     limpaMarcaChunk(chunkX, chunkZ);
+    epocaChunk[chunkX][chunkZ] = epocaLuzDasListas;
 }
 
 static void preparaListasChunks(void)
@@ -1423,9 +1429,44 @@ static void preparaListasChunks(void)
         epocaLuzDasListas = -1;
     }
     if (epoca != epocaLuzDasListas) {
-        marcaTodosChunksSujo();
         epocaLuzDasListas = epoca;
     }
+}
+
+/* Descarte conservador de chunks fora do volume visivel da camera. */
+static double planosFrustum[6][4];
+static int frustumValido;
+static void atualizaFrustum(void)
+{
+    GLdouble proj[16], modelo[16], clip[16];
+    int c, r, k, p;
+    glGetDoublev(GL_PROJECTION_MATRIX, proj);
+    glGetDoublev(GL_MODELVIEW_MATRIX, modelo);
+    for (c = 0; c < 4; c++) for (r = 0; r < 4; r++) {
+        clip[c * 4 + r] = 0;
+        for (k = 0; k < 4; k++) clip[c * 4 + r] += proj[k * 4 + r] * modelo[c * 4 + k];
+    }
+    for (p = 0; p < 6; p++) for (c = 0; c < 4; c++) {
+        int eixo = p / 2;
+        planosFrustum[p][c] = clip[c * 4 + 3] + (p % 2 ? -1.0 : 1.0) * clip[c * 4 + eixo];
+    }
+    frustumValido = 1;
+}
+
+static int chunkNoFrustum(int cx, int cz)
+{
+    int i;
+    /* A margem preserva detalhes nas bordas e cobre a precisao das matrizes. */
+    double x0 = (double)cx * CHUNK_LADO - 1.0, x1 = x0 + CHUNK_LADO + 2.0;
+    double y0 = -1.0, y1 = ALTURA_MUNDO + 1.0;
+    double z0 = (double)cz * CHUNK_LADO - 1.0, z1 = z0 + CHUNK_LADO + 2.0;
+    if (!frustumValido) return 1;
+    for (i = 0; i < 6; i++) {
+        const double *p = planosFrustum[i];
+        double x = p[0] >= 0 ? x1 : x0, y = p[1] >= 0 ? y1 : y0, z = p[2] >= 0 ? z1 : z0;
+        if (p[0] * x + p[1] * y + p[2] * z + p[3] < -1e-5) return 0;
+    }
+    return 1;
 }
 
 /* Chunks externos usam uma cache limitada de display lists por coordenada. */
@@ -1463,6 +1504,13 @@ static ListaChunkExterno *listaChunkExterno(int cx, int cz)
     }
     if (!escolhida->base) escolhida->base = glGenLists(2);
     if (!escolhida->base) return NULL;
+    /* Mudancas de luz ambiente podem esperar; mudancas do mundo nao. */
+    if (escolhida->ativo && escolhida->x == cx && escolhida->z == cz &&
+        escolhida->revisao == revisaoMundo && escolhida->luzes == revisaoLuzes &&
+        escolhida->epoca != epocaLuzDasListas) {
+        if (orcamentoLuzChunks <= 0) { escolhida->uso = ++usoListasExternas; return escolhida; }
+        orcamentoLuzChunks--;
+    }
     if (!escolhida->ativo || escolhida->x != cx || escolhida->z != cz ||
         escolhida->revisao != revisaoMundo || escolhida->luzes != revisaoLuzes ||
         escolhida->epoca != epocaLuzDasListas) {
@@ -1491,7 +1539,7 @@ static void desenhaChunksExternos(int passada, float olhoX, float olhoZ)
     centroZ = (int)floorf(olhoZ / CHUNK_LADO);
     for (cx = centroX - raio; cx <= centroX + raio; cx++)
         for (cz = centroZ - raio; cz <= centroZ + raio; cz++) {
-            if (!chunkExternoVisivel(cx, cz, olhoX, olhoZ)) continue;
+            if (!chunkExternoVisivel(cx, cz, olhoX, olhoZ) || !chunkNoFrustum(cx, cz)) continue;
             ListaChunkExterno *lista = listaChunkExterno(cx, cz);
             if (lista) glCallList(lista->base + passada);
             else desenhaBlocosChunkExterno(cx, cz, passada);
@@ -1510,10 +1558,14 @@ static void desenhaPassada(int passada)
     for (chunkX = 0; chunkX < NUM_CHUNKS_X; chunkX++)
         for (chunkZ = 0; chunkZ < NUM_CHUNKS_Z; chunkZ++)
             if (chunkVisivel(chunkX, chunkZ, olhoX, olhoZ,
-                             DISTANCIA_DESENHO))
+                             DISTANCIA_DESENHO) && chunkNoFrustum(chunkX, chunkZ))
                 {
                     if (chunkEstaSujo(chunkX, chunkZ))
                         constroiListaChunk(chunkX, chunkZ);
+                    else if (epocaChunk[chunkX][chunkZ] != epocaLuzDasListas && orcamentoLuzChunks > 0) {
+                        constroiListaChunk(chunkX, chunkZ);
+                        orcamentoLuzChunks--;
+                    }
                     glCallList(listasChunks[chunkX][chunkZ][passada]);
                 }
     desenhaChunksExternos(passada, olhoX, olhoZ);
@@ -1522,6 +1574,39 @@ static void desenhaPassada(int passada)
 /* passadas 1 e 2 */
 void desenhaOpacos(void)
 {
+    int vez;
+    float olhoX, olhoY, olhoZ;
+    orcamentoLuzChunks = 2;
+    preparaListasChunks();
+    posicaoDoOlho(&olhoX, &olhoY, &olhoZ);
+    /* Atualiza primeiro a lista desatualizada mais proxima da camera. */
+    for (vez = 0; vez < 2; vez++) {
+        int x, z, indice = -1, melhorX = -1, melhorZ = -1;
+        float melhor = 1.0e30f;
+        for (x = 0; x < NUM_CHUNKS_X; x++) for (z = 0; z < NUM_CHUNKS_Z; z++) {
+            float dx, dz, distancia;
+            if (!chunkVisivel(x, z, olhoX, olhoZ, DISTANCIA_DESENHO) || !chunkNoFrustum(x, z) ||
+                chunkEstaSujo(x, z) || epocaChunk[x][z] == epocaLuzDasListas) continue;
+            dx = x * CHUNK_LADO + CHUNK_LADO * 0.5f - olhoX;
+            dz = z * CHUNK_LADO + CHUNK_LADO * 0.5f - olhoZ;
+            distancia = dx * dx + dz * dz;
+            if (distancia < melhor) { melhor = distancia; melhorX = x; melhorZ = z; indice = -1; }
+        }
+        for (x = 0; x < MAX_LISTAS_EXTERNAS; x++) {
+            ListaChunkExterno *e = &listasExternas[x];
+            float dx, dz, distancia;
+            if (!e->ativo || e->revisao != revisaoMundo || e->luzes != revisaoLuzes ||
+                e->epoca == epocaLuzDasListas || !mundoExternoAtivo() ||
+                !chunkExternoVisivel(e->x, e->z, olhoX, olhoZ) || !chunkNoFrustum(e->x, e->z)) continue;
+            dx = e->x * CHUNK_LADO + CHUNK_LADO * 0.5f - olhoX;
+            dz = e->z * CHUNK_LADO + CHUNK_LADO * 0.5f - olhoZ;
+            distancia = dx * dx + dz * dz;
+            if (distancia < melhor) { melhor = distancia; indice = x; melhorX = melhorZ = -1; }
+        }
+        if (indice >= 0) (void)listaChunkExterno(listasExternas[indice].x, listasExternas[indice].z);
+        else if (melhorX >= 0) { constroiListaChunk(melhorX, melhorZ); orcamentoLuzChunks--; }
+        else break;
+    }
     glDisable(GL_BLEND);                    /* o menu deixa a mistura ligada */
 
     desenhaPassada(PASSADA_OPACA);
@@ -1548,56 +1633,122 @@ static int maisDistantePrimeiro(const void *a, const void *b)
     return (da < db) - (da > db);           /* maior distância antes */
 }
 
+/* Cache independente das display lists: a iluminacao nao altera os tipos. */
+#define MAX_CACHE_TRANSPARENTES 96
+typedef struct {
+    int ativo, x, z, quantidade;
+    unsigned int uso;
+    unsigned short indices[CHUNK_LADO * ALTURA_MUNDO * CHUNK_LADO];
+} CacheTransparentes;
+static CacheTransparentes cacheTransparentes[MAX_CACHE_TRANSPARENTES];
+static unsigned int usoTransparentes, revisaoTransparentes;
+static int observadorTransparentesAtivo;
+
+static void limpaCacheTransparentes(void)
+{
+    int i;
+    for (i = 0; i < MAX_CACHE_TRANSPARENTES; i++) cacheTransparentes[i].ativo = 0;
+}
+
+static void blocoAlteradoTransparentes(int x, int y, int z)
+{
+    int i, cx = coordenadaChunk(x), cz = coordenadaChunk(z);
+    (void)y;
+    /* Uma alteracao nao observada antes desta exige invalidacao global. */
+    if (revisaoMundo != revisaoTransparentes + 1u) limpaCacheTransparentes();
+    /* Preserva listas externas nao afetadas, inclusive quando a alteracao
+       ocorreu na matriz historica. Uma revisao anterior desconhecida nao
+       pode ser promovida: sera reconstruida pelo caminho conservador. */
+    for (i = 0; i < MAX_LISTAS_EXTERNAS; i++) {
+        ListaChunkExterno *e = &listasExternas[i];
+        if (!e->ativo || e->revisao != revisaoTransparentes ||
+            revisaoMundo != revisaoTransparentes + 1u) continue;
+        if ((e->x == cx && e->z == cz) ||
+            (e->z == cz && (e->x == coordenadaChunk(x - 1) || e->x == coordenadaChunk(x + 1))) ||
+            (e->x == cx && (e->z == coordenadaChunk(z - 1) || e->z == coordenadaChunk(z + 1))))
+            e->ativo = 0;
+        else e->revisao = revisaoMundo;
+    }
+    for (i = 0; i < MAX_CACHE_TRANSPARENTES; i++)
+        if (cacheTransparentes[i].ativo && cacheTransparentes[i].x == cx &&
+            cacheTransparentes[i].z == cz) cacheTransparentes[i].ativo = 0;
+    revisaoTransparentes = revisaoMundo;
+}
+
+static CacheTransparentes *obtemTransparentesChunk(int cx, int cz)
+{
+    int i, x, y, z, historico = cx >= 0 && cx < NUM_CHUNKS_X && cz >= 0 && cz < NUM_CHUNKS_Z;
+    int temCopia = 0;
+    unsigned char dados[CHUNK_BLOCOS];
+    CacheTransparentes *alvo = NULL;
+    for (i = 0; i < MAX_CACHE_TRANSPARENTES; i++) {
+        CacheTransparentes *e = &cacheTransparentes[i];
+        if (e->ativo && e->x == cx && e->z == cz) { e->uso = ++usoTransparentes; return e; }
+        if (!alvo || (!e->ativo && alvo->ativo) ||
+            (e->ativo && alvo->ativo && e->uso < alvo->uso)) alvo = e;
+    }
+    alvo->ativo = 0; alvo->x = cx; alvo->z = cz; alvo->quantidade = 0;
+    if (!historico && chunksAtivos()) {
+        if (!copiaChunkAtivo(cx, cz, dados)) return NULL;
+        temCopia = 1;
+    }
+    for (x = 0; x < CHUNK_LADO; x++) for (y = 0; y < ALTURA_MUNDO; y++)
+        for (z = 0; z < CHUNK_LADO; z++) {
+            int indice = (x * ALTURA_MUNDO + y) * CHUNK_LADO + z;
+            int tipo = temCopia ? dados[indice] : blocoNoMundo(cx * CHUNK_LADO + x, y, cz * CHUNK_LADO + z);
+            if (passadaDoBloco(tipo) == PASSADA_TRANSLUCIDA)
+                alvo->indices[alvo->quantidade++] = (unsigned short)indice;
+        }
+    if (!historico && mundoExternoTeveErro()) return NULL;
+    alvo->ativo = 1; alvo->uso = ++usoTransparentes;
+    return alvo;
+}
+
+static void adicionaTransparentesChunk(int cx, int cz, float olhoX, float olhoY, float olhoZ,
+                                        BlocoTransparente *lista, int *n)
+{
+    int i;
+    /* Chunks alem dos limites horizontais nao existem e nao devem ser gerados. */
+    if (!dentroDoMundo(cx * CHUNK_LADO, 0, cz * CHUNK_LADO)) return;
+    CacheTransparentes *e = obtemTransparentesChunk(cx, cz);
+    if (!e) return;
+    for (i = 0; i < e->quantidade && *n < MAX_TRANSPARENTES; i++) {
+        int indice = e->indices[i], z = indice % CHUNK_LADO;
+        int y = (indice / CHUNK_LADO) % ALTURA_MUNDO;
+        int x = indice / (CHUNK_LADO * ALTURA_MUNDO);
+        float dx, dy, dz, distancia;
+        x += cx * CHUNK_LADO; z += cz * CHUNK_LADO;
+        if (!dentroDoMundo(x, y, z)) continue;
+        dx = x + 0.5f - olhoX; dy = y + 0.5f - olhoY; dz = z + 0.5f - olhoZ;
+        distancia = dx * dx + dy * dy + dz * dz;
+        if (distancia > DISTANCIA_DESENHO * DISTANCIA_DESENHO) continue;
+        lista[*n].x = x; lista[*n].y = y; lista[*n].z = z;
+        lista[(*n)++].distancia = distancia;
+    }
+}
+
 int listaTransparentes(float olhoX, float olhoY, float olhoZ,
                        BlocoTransparente *lista)
 {
-    int chunkX, chunkZ, x, y, z, n = 0;
-
-    for (chunkX = 0; chunkX < NUM_CHUNKS_X; chunkX++)
-        for (chunkZ = 0; chunkZ < NUM_CHUNKS_Z; chunkZ++)
-            if (chunkVisivel(chunkX, chunkZ, olhoX, olhoZ,
-                             DISTANCIA_DESENHO))
-                for (x = chunkX * CHUNK_LADO;
-                     x < (chunkX + 1) * CHUNK_LADO && x < LADO; x++)
-                    for (y = 0; y < ALTURA_MUNDO; y++)
-                        for (z = chunkZ * CHUNK_LADO;
-                             z < (chunkZ + 1) * CHUNK_LADO && z < LADO; z++)
-                            if (passadaDoBloco(blocoNoMundo(x, y, z)) == PASSADA_TRANSLUCIDA) {
-                                float dx = x + 0.5f - olhoX;
-                                float dy = y + 0.5f - olhoY;
-                                float dz = z + 0.5f - olhoZ;
-
-                                if (dx * dx + dy * dy + dz * dz >
-                                    DISTANCIA_DESENHO * DISTANCIA_DESENHO)
-                                    continue;
-
-                                if (n >= MAX_TRANSPARENTES) continue;
-                                lista[n].x = x;
-                                lista[n].y = y;
-                                lista[n].z = z;
-                                lista[n].distancia = dx * dx + dy * dy + dz * dz;
-                                n++;
-                            }
-
+    int cx, cz, n = 0;
+    if (!observadorTransparentesAtivo) {
+        defineObservadorBloco(blocoAlteradoTransparentes);
+        observadorTransparentesAtivo = 1;
+        revisaoTransparentes = revisaoMundo;
+    }
+    if (revisaoTransparentes != revisaoMundo) {
+        limpaCacheTransparentes(); revisaoTransparentes = revisaoMundo;
+    }
+    for (cx = 0; cx < NUM_CHUNKS_X; cx++) for (cz = 0; cz < NUM_CHUNKS_Z; cz++)
+        if (chunkVisivel(cx, cz, olhoX, olhoZ, DISTANCIA_DESENHO))
+            adicionaTransparentesChunk(cx, cz, olhoX, olhoY, olhoZ, lista, &n);
     if (mundoExternoAtivo()) {
-        int centroX = (int)floorf(olhoX / CHUNK_LADO);
-        int centroZ = (int)floorf(olhoZ / CHUNK_LADO);
+        int centroX = (int)floorf(olhoX / CHUNK_LADO), centroZ = (int)floorf(olhoZ / CHUNK_LADO);
         int raio = (int)ceilf(DISTANCIA_DESENHO / CHUNK_LADO) + 1;
-        for (chunkX = centroX - raio; chunkX <= centroX + raio; chunkX++)
-            for (chunkZ = centroZ - raio; chunkZ <= centroZ + raio; chunkZ++) {
-                if (!chunkExternoVisivel(chunkX, chunkZ, olhoX, olhoZ)) continue;
-                for (x = chunkX * CHUNK_LADO; x < (chunkX + 1) * CHUNK_LADO; x++)
-                    for (y = 0; y < ALTURA_MUNDO; y++)
-                        for (z = chunkZ * CHUNK_LADO; z < (chunkZ + 1) * CHUNK_LADO; z++) {
-                            float dx, dy, dz, distancia;
-                            if (passadaDoBloco(blocoNoMundo(x, y, z)) != PASSADA_TRANSLUCIDA) continue;
-                            dx = x + 0.5f - olhoX; dy = y + 0.5f - olhoY; dz = z + 0.5f - olhoZ;
-                            distancia = dx * dx + dy * dy + dz * dz;
-                            if (distancia > DISTANCIA_DESENHO * DISTANCIA_DESENHO || n >= MAX_TRANSPARENTES) continue;
-                            lista[n].x = x; lista[n].y = y; lista[n].z = z;
-                            lista[n++].distancia = distancia;
-                        }
-            }
+        for (cx = centroX - raio; cx <= centroX + raio; cx++)
+            for (cz = centroZ - raio; cz <= centroZ + raio; cz++)
+                if (chunkExternoVisivel(cx, cz, olhoX, olhoZ))
+                    adicionaTransparentesChunk(cx, cz, olhoX, olhoY, olhoZ, lista, &n);
     }
     qsort(lista, n, sizeof(BlocoTransparente), maisDistantePrimeiro);
     return n;
@@ -2284,7 +2435,7 @@ static int colocaBlocoSobJogador(void)
     velocidadeVertical = 0.0f;
     distanciaQueda = 0.0f;
     iniciaAnimacaoBraco(2);
-    reconstroiLuzes();
+    if (tipo == TOCHA || tipo == CRISTAL) { reconstroiLuzes(); marcaTodosChunksSujo(); }
     return 1;
 }
 
@@ -2333,7 +2484,7 @@ void interageComBloco(int botao)
         if (hit.tipo == FOLHA &&
             (hit.x + hit.y + hit.z) % 4 == 0)
             criaDrop(MACA, hit.x + 0.5f, hit.y + 0.8f, hit.z + 0.5f);
-        reconstroiLuzes();
+        if (hit.tipo == TOCHA || hit.tipo == CRISTAL) { reconstroiLuzes(); marcaTodosChunksSujo(); }
     } else if (botao == GLUT_RIGHT_BUTTON) {
         int indice = itemSelecionado;
         int tipo = tiposItens[indice];
@@ -2356,7 +2507,7 @@ void interageComBloco(int botao)
         removeDoInventario(tipo, 1);
         audioColocaBloco(tipo);
         iniciaAnimacaoBraco(2);
-        reconstroiLuzes();
+        if (tipo == TOCHA || tipo == CRISTAL) { reconstroiLuzes(); marcaTodosChunksSujo(); }
     }
 }
 
@@ -3781,11 +3932,15 @@ static void atualizaSomAguaAmbiente(float dt)
 {
     static float espera = 0.0f, ax, ay, az;
     static int temAgua = 0;
+    static int buscaValida = 0;
+    static float ultimoX, ultimoY, ultimoZ;
+    static unsigned int revisaoBusca;
     float x, y, z, dx, dy, dz;
     posicaoDoOlho(&x, &y, &z);
     direcaoDoRaio(&dx, &dy, &dz);
     espera -= dt;
-    if (espera <= 0.0f) {
+    if (espera <= 0.0f && (!buscaValida || x != ultimoX || y != ultimoY || z != ultimoZ ||
+                            revisaoBusca != revisaoMundo)) {
         int ix, iz, iy, cx = (int)floorf(x), cz = (int)floorf(z);
         float melhor = 1.0e30f;
         temAgua = 0;
@@ -3801,6 +3956,8 @@ static void atualizaSomAguaAmbiente(float dt)
                     break;
                 }
         espera = 0.25f;
+        ultimoX = x; ultimoY = y; ultimoZ = z;
+        revisaoBusca = revisaoMundo; buscaValida = 1;
     }
     audioAtualizaAguaAmbiente(1, x, y, z, dx, dy, dz, temAgua, ax, ay, az);
 }
@@ -5501,6 +5658,7 @@ void desenha(void)
 
     glLoadIdentity();
     posicionaCamera();
+    atualizaFrustum();
 
     /* O shader cobre a tela antes da geometria do mundo. Os astros antigos
        continuam disponíveis como fallback caso o shader não compile. */
@@ -5543,7 +5701,7 @@ void desenha(void)
     quadros++;
     int agora = glutGet(GLUT_ELAPSED_TIME);
     if (agora - inicioContagem >= 1000) {
-        fpsExibido = quadros;
+        fpsExibido = (int)(quadros * 1000.0 / (agora - inicioContagem) + 0.5);
         quadros = 0;
         inicioContagem = agora;
     }

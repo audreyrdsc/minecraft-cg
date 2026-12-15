@@ -17,6 +17,12 @@ static MundoExternoEscreve escreveExterno;
 static void *contextoExterno;
 static int erroExterno;
 static int alertaExterno;
+static MundoBlocoAlterado observadorBloco;
+
+void defineObservadorBloco(MundoBlocoAlterado observador)
+{
+    observadorBloco = observador;
+}
 
 void defineMundoExterno(MundoExternoLe le, MundoExternoEscreve escreve, void *contexto)
 {
@@ -66,12 +72,18 @@ int restauraMundoBase(const unsigned char *dados, int ladoOrigem)
         for (y = 0; y < ALTURA_MUNDO; y++)
             memcpy(&mundo[x][y][0], dados + ((size_t)x * ALTURA_MUNDO + y) * ladoOrigem,
                    (size_t)ladoOrigem);
+    revisaoMundo++;
+    invalidaCacheFacesTodos();
+    marcaTodosChunksSujo();
     return 1;
 }
 
 void limpaMundoBase(void)
 {
     memset(mundo, 0, sizeof(mundo));
+    revisaoMundo++;
+    invalidaCacheFacesTodos();
+    marcaTodosChunksSujo();
 }
 
 int dentroDoMundo(int x, int y, int z)
@@ -85,6 +97,7 @@ int dentroDoMundo(int x, int y, int z)
 
 void colocaBloco(int tipo, int x, int y, int z)
 {
+    int alterou = 0;
     if (dentroDoMundo(x, y, z)) {
         if (!areaHistorica(x, z)) {
             unsigned char anterior;
@@ -93,13 +106,14 @@ void colocaBloco(int tipo, int x, int y, int z)
                 erroExterno = alertaExterno = 1;
                 return;
             }
-            if (anterior != (unsigned char)tipo) revisaoMundo++;
+            if (anterior != (unsigned char)tipo) { revisaoMundo++; alterou = 1; }
         } else {
-            if (mundo[x][y][z] != (unsigned char)tipo) revisaoMundo++;
+            if (mundo[x][y][z] != (unsigned char)tipo) { revisaoMundo++; alterou = 1; }
             mundo[x][y][z] = (unsigned char)tipo;
         }
         invalidaCacheFaces(x, y, z);
         marcaChunkSujo(x, z);
+        if (alterou && observadorBloco) observadorBloco(x, y, z);
     }
 }
 

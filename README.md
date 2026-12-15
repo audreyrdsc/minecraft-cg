@@ -8,7 +8,7 @@
 
 ![Demonstração da branch main: cenário, terreno procedural, construção e combate](midia/demo-mundo-procedural.webp)
 
-*A animação não demonstra todas as funcionalidades atuais da `feature/final`. Ela não tem áudio.*
+*A animação não demonstra todas as funcionalidades atuais do projeto. Ela não tem áudio.*
 
 Um cenário no estilo Minecraft feito em C com OpenGL no pipeline fixo, como material da disciplina de Computação Gráfica.
 
@@ -371,6 +371,10 @@ O formato PPM (`P6`) não tem canal alfa. Na leitura, o jogo transforma o magent
 ## Memória e desempenho
 
 A matriz histórica e seu cache de faces usam cerca de 768 KiB combinados; chunks, listas de renderização e sessões externas acrescentam memória e armazenamento. O atlas RGBA atual ocupa cerca de 64 KiB sem mipmaps; o mapa detalhado usa 12 MiB RGB, além do buffer temporário durante a geração. A imagem do mapa é reutilizada enquanto o terreno e a origem da região não mudam. As músicas diurna e noturna são reproduzidas por streaming.
+
+A renderização descarta chunks inteiramente fora do campo de visão e mantém listas de água e vidro por chunk, ainda filtradas por distância e ordenadas para a câmera. Alterações invalidam os chunks afetados e os vizinhos de borda; a atualização gradual da iluminação ambiente prioriza regiões próximas. O acesso aos chunks externos e a busca de água para o som ambiente reutilizam resultados. A busca de luzes é refeita ao alterar fontes luminosas, e o contador de FPS usa o tempo realmente decorrido.
+
+Em uma partida instrumentada a 1366 × 697, após essas mudanças, foram registrados 39,54 FPS em média. No mesmo conjunto de testes, o tempo médio da interação caiu de 15,48 para 0,58 ms ao quebrar e de 12,95 para 0,32 ms ao colocar blocos. As cenas e a carga do computador não foram totalmente controladas; são resultados indicativos, não garantia de desempenho ou de 60 FPS. O código de medição usado nos testes é separado do executável normal.
 
 Em uma verificação inicial de cinco segundos no menu, na mesma máquina com Intel UHD Graphics 620, o conjunto de trabalho foi aproximadamente 132,2 MiB antes e 89,5 MiB depois. É uma amostra pontual do processo, não uma medição de FPS, de VRAM ou de uso durante uma partida.
 

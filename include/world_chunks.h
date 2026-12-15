@@ -18,6 +18,8 @@ int fechaMundoChunks(MundoChunks *mundo);
 /* Sessoes temporarias isolam as alteracoes ate serem incorporadas ao save. */
 int iniciaSessaoChunks(size_t capacidade);
 int chunksAtivos(void);
+/* Copia dados do chunk externo; nao expoe ponteiros da cache. */
+int copiaChunkAtivo(int chunkX, int chunkZ, unsigned char *dados);
 int liberaChunksDistantes(int centroX, int centroZ, unsigned raio);
 int gravaSnapshotChunks(FILE *arquivo);
 typedef struct SnapshotChunks SnapshotChunks;

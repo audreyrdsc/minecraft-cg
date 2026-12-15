@@ -11,6 +11,24 @@ int main(void)
     inicializaChunks(); defineSementeMundo(12345u); defineVersaoGerador(2);
     construirMundo(); assert(iniciaSessaoChunks(8));
     colocaBloco(VAZIO, -17, 8, -17); colocaBloco(VAZIO, -17, 9, -17);
+    colocaBloco(VIDRO_AZUL, -17, 9, -17);
+    {
+        int n = listaTransparentes(-16.5f, 9.5f, -16.5f, transparentes), presente = 0;
+        for (i = 0; i < n; i++)
+            if (transparentes[i].x == -17 && transparentes[i].y == 9 && transparentes[i].z == -17) presente++;
+        assert(presente == 1);
+        /* Descarregar e recarregar o chunk preserva o bloco e sua lista. */
+        assert(liberaChunksDistantes(0, 0, 0));
+        limpaCacheTransparentes();
+        n = listaTransparentes(-16.5f, 9.5f, -16.5f, transparentes); presente = 0;
+        for (i = 0; i < n; i++)
+            if (transparentes[i].x == -17 && transparentes[i].y == 9 && transparentes[i].z == -17) presente++;
+        assert(presente == 1 && !mundoExternoTeveErro());
+        colocaBloco(VAZIO, -17, 9, -17);
+        n = listaTransparentes(-16.5f, 9.5f, -16.5f, transparentes);
+        for (i = 0; i < n; i++)
+            assert(!(transparentes[i].x == -17 && transparentes[i].y == 9 && transparentes[i].z == -17));
+    }
     colocaBloco(PEDRA, -16, 8, -17); colocaBloco(TOCHA, -16, 10, -17);
     jogadorX = -16.5f; jogadorY = 8.0f; jogadorZ = -16.5f;
     assert(posicaoLivre(jogadorX, jogadorY, jogadorZ));

@@ -118,6 +118,13 @@ int fechaMundoChunks(MundoChunks *m)
 }
 
 int chunksAtivos(void) { return ativo != NULL; }
+int copiaChunkAtivo(int chunkX, int chunkZ, unsigned char *dados)
+{
+    if (!estadoCompativel(ativo) || !dados) return 0;
+    if (leChunkInteiro(ativo->cache, chunkX, chunkZ, dados)) return 1;
+    registraErroMundoExterno();
+    return 0;
+}
 int liberaChunksDistantes(int centroX, int centroZ, unsigned raio)
 {
     return estadoCompativel(ativo) && descarregaChunksDistantes(ativo->cache, centroX, centroZ, raio);

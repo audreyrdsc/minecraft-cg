@@ -12,6 +12,7 @@ typedef struct {
 
 struct ChunkCache {
     EntradaChunk *entradas;
+    EntradaChunk *ultima;
     size_t capacidade, quantidade;
     uint64_t relogio;
     ChunkCarrega carrega;
@@ -88,10 +89,16 @@ static EntradaChunk *obtemEntrada(ChunkCache *cache, int x, int z)
     EntradaChunk *alvo = NULL;
     unsigned char dados[CHUNK_BLOCOS];
     int resultado;
+    if (cache->ultima && cache->ultima->ativo &&
+        cache->ultima->x == x && cache->ultima->z == z) {
+        cache->ultima->acesso = ++cache->relogio;
+        return cache->ultima;
+    }
     for (i = 0; i < cache->capacidade; i++) {
         EntradaChunk *e = &cache->entradas[i];
         if (e->ativo && e->x == x && e->z == z) {
             e->acesso = ++cache->relogio;
+            cache->ultima = e;
             return e;
         }
         if (!e->ativo) alvo = e;
@@ -107,6 +114,7 @@ static EntradaChunk *obtemEntrada(ChunkCache *cache, int x, int z)
     memcpy(alvo->blocos, dados, CHUNK_BLOCOS);
     alvo->x = x; alvo->z = z; alvo->ativo = 1; alvo->alterado = 0;
     alvo->acesso = ++cache->relogio;
+    cache->ultima = alvo;
     return alvo;
 }
 

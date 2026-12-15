@@ -17,6 +17,8 @@ extern unsigned char mundo[LADO][ALTURA_MUNDO][LADO];
    zero em falha; o dono do contexto deve mante-lo valido ate desativacao. */
 typedef int (*MundoExternoLe)(void *contexto, int x, int y, int z, unsigned char *bloco);
 typedef int (*MundoExternoEscreve)(void *contexto, int x, int y, int z, unsigned char bloco);
+typedef void (*MundoBlocoAlterado)(int x, int y, int z);
+void defineObservadorBloco(MundoBlocoAlterado observador);
 void defineMundoExterno(MundoExternoLe le, MundoExternoEscreve escreve, void *contexto);
 int mundoExternoAtivo(void);
 void limpaErroMundoExterno(void);

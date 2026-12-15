@@ -5,6 +5,14 @@ static unsigned int relogioAvisoTeste;
 #undef main
 #include <assert.h>
 
+static int transparentePresente(int x, int y, int z)
+{
+    int i, n = listaTransparentes(x + 0.5f, y + 0.5f, z + 0.5f, transparentes);
+    for (i = 0; i < n; ++i)
+        if (transparentes[i].x == x && transparentes[i].y == y && transparentes[i].z == z) return 1;
+    return 0;
+}
+
 static void verificaCorrupcao(long posicao)
 {
     FILE *f = fopen("savegame.dat", "r+b");
@@ -115,6 +123,8 @@ int main(int argc, char **argv)
     gerado = blocoNoMundo(-350, 3, 450);
     colocaBloco(VIDRO, -350, 8, 450);
     colocaBloco(AGUA, 501, 8, -301);
+    assert(transparentePresente(-350, 8, 450));
+    assert(transparentePresente(501, 8, -301));
     colocaBloco(PEDRA, 4, 8, 4); colocaBloco(VAZIO, 5, 0, 5);
     inventario.slots[0].tipo = VIDRO; inventario.slots[0].quantidade = 17;
     inventario.slots[0].durabilidade = 0; sincronizaHotbar();
@@ -133,6 +143,8 @@ int main(int argc, char **argv)
     }
     colocaBloco(VAZIO, -350, 8, 450);
     colocaBloco(VAZIO, 501, 8, -301);
+    assert(!transparentePresente(-350, 8, 450));
+    assert(!transparentePresente(501, 8, -301));
     colocaBloco(VAZIO, 4, 8, 4);
     jogadorX = 10;
     relogioAvisoTeste = 15000;
@@ -140,6 +152,8 @@ int main(int argc, char **argv)
     atualizaAvisoPersistencia(19999); assert(avisoPersistencia);
     assert(blocoNoMundo(-350, 8, 450) == VIDRO);
     assert(blocoNoMundo(501, 8, -301) == AGUA);
+    assert(transparentePresente(-350, 8, 450));
+    assert(transparentePresente(501, 8, -301));
     assert(blocoNoMundo(4, 8, 4) == PEDRA);
     assert(blocoNoMundo(-350, 3, 450) == gerado);
     assert(jogadorX == -350.5f && jogadorZ == 450.5f);
