@@ -46,6 +46,7 @@
  *   Tab          liberar / capturar o cursor; clique também captura
  *   F5 ou V      alternar terceira (início) / primeira pessoa
  *   P            alternar perspectiva / ortográfica
+ *   N            alternar entre dia e noite
  *   ESC          abrir / fechar o menu (pausa, instruções)
  *   Q            sair (com o menu aberto)
  *
@@ -3467,6 +3468,7 @@ static void solicitaPersistencia(int salvar, int atalhoAlternativo);
 
 void teclado(unsigned char tecla, int x, int y)
 {
+    int jaPressionada = teclas[tolower(tecla)];
     (void)x; (void)y;                       /* posição do mouse: não usada */
 
     teclas[tolower(tecla)] = 1;             /* estado: para as ações contínuas */
@@ -3578,6 +3580,12 @@ void teclado(unsigned char tecla, int x, int y)
             break;
         case 't':
             alternaChuva();
+            break;
+        case 'n':
+            if (!jaPressionada) {
+                tempoMundo = (tempoMundo >= 0.25f && tempoMundo < 0.75f) ? 0.0f : 0.5f;
+                audioAtualizaNoite(tempoMundo, DURACAO_DIA);
+            }
             break;
         case 9:   alternaCaptura(); break;  /* 9 é o código da tecla Tab */
         case 'p':
@@ -5283,7 +5291,7 @@ static void desenhaInstrucoes(void)
         { "E",                  "abrir inventario" },
         { "C (inventario)",     "abrir crafting" },
         { "Queda",              "causa dano acima de 3 blocos" },
-        { "Hora",               "ciclo de dia e noite" },
+        { "N",                  "alternar dia / noite" },
         { "Tab",                "liberar ou capturar o cursor" },
         { "Tab + icone mapa",   "abrir mapa; ESC fecha" },
         { "V ou F5",            "alternar primeira/terceira pessoa" },

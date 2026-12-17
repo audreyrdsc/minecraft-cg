@@ -42,6 +42,21 @@ int main(void)
     assert(dano->proxima == 1);
     for (i = 0; i < VOZES_POR_EFEITO; ++i)
         assert(ma_sound_is_playing(&dano->vozes[i]));
+    {
+        EfeitoAudio *acerto = buscaEfeito("sndZombieHit");
+        assert(acerto && acerto->quantidade == VOZES_POR_EFEITO);
+        audioZumbiAtingido(0); audioZumbiAtingido(1); audioZumbiAtingido(0);
+        audioParaZumbiAtingido(0);
+        assert(!ma_sound_is_playing(&acerto->vozes[0]));
+        assert(ma_sound_is_playing(&acerto->vozes[1]));
+        assert(!ma_sound_is_playing(&acerto->vozes[2]));
+        audioZumbiAtingido(1); audioZumbiAtingido(1); audioZumbiAtingido(1);
+        audioZumbiAtingido(0); /* reutiliza uma voz que pertencia ao inimigo 1 */
+        audioParaZumbiAtingido(1);
+        assert(ma_sound_is_playing(&acerto->vozes[3]));
+        audioParaZumbiAtingido(0);
+        assert(!efeitoTocando("sndZombieHit"));
+    }
     audioDano();
     assert(efeitoTocando("sndHurt") && efeitoTocando("sndDamage"));
     assert(ma_engine_read_pcm_frames(&motor, amostras, 2048, NULL) == MA_SUCCESS);

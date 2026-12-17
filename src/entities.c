@@ -76,8 +76,6 @@ extern void audioAtaque(void);
 extern void audioFlechaDisparo(void);
 extern void audioFlechaImpacto(void);
 extern void emiteParticulasBloco(float x, float y, float z, int tipo);
-extern void audioZumbiAtingido(void);
-extern void audioZumbiMorreu(void);
 extern void audioSpawnZumbi(void);
 extern void audioColeta(void);
 extern int gastaDurabilidade(int tipo);
@@ -891,6 +889,7 @@ static void tentaSpawnarZumbi(void)
     if (chao < 0) return;
     if (chao + 1 >= 15 || blocoSolido(x, chao + 1, z)) return;
 
+    audioParaZumbiAtingido(slot);
     zumbis[slot].ativo = 1;
     zumbis[slot].tipo = sequenciaSpawn % 3;
     zumbis[slot].x = x + 0.5f;
@@ -1043,15 +1042,17 @@ int atacaInimigo(void)
 
     zumbis[melhor].vida -= tiposItens[itemSelecionado] == ESPADA ? 4.0f : 2.0f;
     audioAtaque();
-    audioZumbiAtingido();
     zumbis[melhor].tempoDano = 0.35f;
     if (zumbis[melhor].vida <= 0.0f) {
+        audioParaZumbiAtingido(melhor);
         audioZumbiMorreu();
         if (zumbis[melhor].tipo >= 0 && zumbis[melhor].tipo < 3) progressoCombate[zumbis[melhor].tipo]++;
         fogos[melhor].ativo = 0;
         zumbis[melhor].ativo = 0;
         criaDrop(zumbis[melhor].tipo ? CRISTAL : MACA,
                  zumbis[melhor].x, zumbis[melhor].y + 0.8f, zumbis[melhor].z);
+    } else {
+        audioZumbiAtingido(melhor);
     }
     return 1;
 }

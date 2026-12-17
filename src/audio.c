@@ -70,6 +70,7 @@ static float volumeDiaAntesVitoria, volumeNoiteAntesVitoria;
 static float tempoProximoPasso;
 static int estavaNaAgua, latidosPendentes, latidoDisponivel, latidoTocando;
 static int indiceGalope = -1, fogoZumbiTocando;
+static int donoVozZumbi[VOZES_POR_EFEITO];
 
 static EfeitoAudio *buscaEfeito(const char *alias)
 {
@@ -207,6 +208,7 @@ void inicializaAudio(void)
     tempoProximoPasso = 0.0f; estavaNaAgua = 0;
     latidosPendentes = latidoDisponivel = latidoTocando = 0;
     indiceGalope = -1; fogoZumbiTocando = 0;
+    for (i = 0; i < VOZES_POR_EFEITO; i++) donoVozZumbi[i] = -1;
 #ifdef MCG_AUDIO_TESTE_SEM_DISPOSITIVO
     config.noDevice = MA_TRUE;
     config.channels = 2;
@@ -251,7 +253,24 @@ void audioDano(void) { tocaSom("sndHurt"); }
 void audioAtaque(void) { tocaSom("sndDamage"); }
 void audioFlechaDisparo(void) { tocaSom("sndArrow"); }
 void audioFlechaImpacto(void) { tocaSom("sndArrowImpact"); }
-void audioZumbiAtingido(void) { tocaSom("sndZombieHit"); }
+void audioZumbiAtingido(int inimigo)
+{
+    EfeitoAudio *efeito = buscaEfeito("sndZombieHit");
+    ma_sound *voz = tocaEfeito(efeito);
+    if (voz) donoVozZumbi[voz - efeito->vozes] = inimigo;
+}
+void audioParaZumbiAtingido(int inimigo)
+{
+    EfeitoAudio *efeito = buscaEfeito("sndZombieHit");
+    int i;
+    if (!efeito) return;
+    for (i = 0; i < efeito->quantidade; i++) {
+        if (donoVozZumbi[i] == inimigo) {
+            ma_sound_stop(&efeito->vozes[i]);
+            donoVozZumbi[i] = -1;
+        }
+    }
+}
 void audioZumbiMorreu(void) { tocaSom("sndZombieDeath"); }
 void audioComer(void) { tocaSom("sndEat"); }
 

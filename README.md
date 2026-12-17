@@ -393,6 +393,7 @@ Em uma verificação inicial de cinco segundos no menu, na mesma máquina com In
 | F6 ou K | Salvar o mundo em `savegame.dat` no diretório de execução | evento |
 | F7 ou L | Carregar `savegame.dat` do diretório de execução | evento |
 | T | Alternar chuva | evento |
+| N | Alternar entre dia e noite | evento |
 | Mouse | Direção do olhar (já começa capturado) | evento de movimento |
 | Clique esquerdo | Quebrar o bloco observado | evento |
 | Clique direito | Colocar o bloco; olhando para baixo, construir sob os pés e subir | evento |
