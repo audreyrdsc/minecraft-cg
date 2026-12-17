@@ -23,5 +23,11 @@ int main(void) {
     tempoAtaqueJogador=0.0f; assert(!atacaInimigo()); assert(progressoCombate[2] == 1);
     progressoCombate[0]=3; progressoCombate[1]=3; progressoCombate[2]=2;
     assert(!objetivoConcluido()); progressoCombate[2]=3; assert(objetivoConcluido());
+    /* Continuar explorando não limita nem reinicia os totais. */
+    vitoriaConfirmada = 1;
+    zumbis[0].ativo=1; zumbis[0].tipo=2; zumbis[0].vida=2.0f; zumbis[0].tempoDano=0.0f;
+    zumbis[0].x=jogadorX+1.0f; zumbis[0].y=jogadorY; zumbis[0].z=jogadorZ;
+    tempoAtaqueJogador=0.0f;
+    assert(atacaInimigo()); assert(progressoCombate[2] == 4 && objetivoConcluido());
     puts("combat_progress_test: OK"); return 0;
 }

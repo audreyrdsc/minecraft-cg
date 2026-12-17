@@ -20,6 +20,8 @@ void audioAtualizaAgua(int dentroDaAgua);
 void audioAtualizaAguaAmbiente(int ativo, float x, float y, float z, float dx, float dy, float dz,
                               int temAgua, float ax, float ay, float az);
 void audioAtualizaNoite(float tempoMundo, float duracaoDia);
+void audioIniciaVitoria(void);
+void audioTerminaVitoria(void);
 void audioSpawnZumbi(void);
 void audioAlertaCachorro(void);
 void audioAtualizaLatidos(void);

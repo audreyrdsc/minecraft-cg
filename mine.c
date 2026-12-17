@@ -470,6 +470,7 @@ static int numeroBotoesTela(void);
 static void acionaBotaoTela(int indice);
 static int pontoNoBotao(int x, int y, int indice);
 static void entraTelaMorte(void);
+static void entraTelaVitoria(void);
 static void desenhaInventario(void);
 static int slotInventarioEm(int x, int y);
 static void interageSlotInventario(int slot, int botao);
@@ -3483,8 +3484,7 @@ void teclado(unsigned char tecla, int x, int y)
     }
     if (estadoJogo == ESTADO_VITORIA) {
         if (tecla == 13 || tecla == ' ') {
-            vitoriaConfirmada = 1;
-            estadoJogo = ESTADO_JOGANDO; memset(teclas, 0, sizeof(teclas));
+            acionaBotaoTela(0);
         }
         glutPostRedisplay(); return;
     }
@@ -3773,7 +3773,6 @@ void alternaCaptura(void)
 /* Clique com o cursor liberado: captura de novo */
 void cliqueMouse(int botao, int estado, int x, int y)
 {
-    if (estadoJogo == ESTADO_VITORIA) return;
     if (estadoJogo == ESTADO_MAPA) {
         float px, py, lado, fechar, mx, my, ml;
         if (botao == GLUT_LEFT_BUTTON && estado == GLUT_UP) {
@@ -3813,8 +3812,8 @@ void cliqueMouse(int botao, int estado, int x, int y)
         return;
     }
 
-    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_MENU_PRINCIPAL ||
-        estadoJogo == ESTADO_PAUSADO ||
+    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_VITORIA ||
+        estadoJogo == ESTADO_MENU_PRINCIPAL || estadoJogo == ESTADO_PAUSADO ||
         estadoJogo == ESTADO_INSTRUCOES) {
         if (botao == GLUT_LEFT_BUTTON) {
             int i;
@@ -4148,7 +4147,9 @@ void atualiza(void)
     atualizaAnimais(dt);
     audioAtualizaLatidos();
     atualizaEfeitos(dt);
-    if (objetivoConcluido() && !vitoriaConfirmada && vidaJogador > 0.0f) estadoJogo = ESTADO_VITORIA;
+    if (objetivoConcluido() && !vitoriaConfirmada && vidaJogador > 0.0f) {
+        entraTelaVitoria();
+    }
     if (vidaJogador <= 0.0f) { entraTelaMorte(); glutPostRedisplay(); return; }
 
     glutPostRedisplay();
@@ -4168,6 +4169,16 @@ void atualiza(void)
 EstadoJogo estadoJogo = ESTADO_MENU_PRINCIPAL;
 int botaoSelecionado = 0;
 int fpsExibido = 0;
+
+static void entraTelaVitoria(void)
+{
+    estadoJogo = ESTADO_VITORIA;
+    botaoSelecionado = -1;
+    memset(teclas, 0, sizeof(teclas));
+    memset(especiais, 0, sizeof(especiais));
+    liberaCursor();
+    audioIniciaVitoria();
+}
 
 static void entraTelaMorte(void)
 {
@@ -4535,6 +4546,7 @@ static void desenhaIdentidadeMenuPrincipal(void)
 static int numeroBotoesTela(void)
 {
     if (estadoJogo == ESTADO_MORTE) return 2;
+    if (estadoJogo == ESTADO_VITORIA) return 1;
     if (estadoJogo == ESTADO_MENU_PRINCIPAL) return 2;
     if (estadoJogo == ESTADO_PAUSADO) return 3;
     return 0; /* instrucoes: retorno pelo teclado */
@@ -4542,7 +4554,15 @@ static int numeroBotoesTela(void)
 
 static void acionaBotaoTela(int indice)
 {
-    if (estadoJogo == ESTADO_MORTE) {
+    if (estadoJogo == ESTADO_VITORIA) {
+        if (indice == 0) {
+            vitoriaConfirmada = 1;
+            audioTerminaVitoria();
+            memset(teclas, 0, sizeof(teclas));
+            memset(especiais, 0, sizeof(especiais));
+            fechaMenu();
+        }
+    } else if (estadoJogo == ESTADO_MORTE) {
         if (indice == 0) {
             reapareceJogador();
             limpaFlechas();
@@ -4565,11 +4585,26 @@ static void acionaBotaoTela(int indice)
     }
 }
 
+static float escalaPainelVitoria(void)
+{
+    float escala = fminf(1.0f, fminf((larguraJanela - 24.0f) / 520.0f,
+                                     (alturaJanela - 24.0f) / 290.0f));
+    return fmaxf(0.01f, escala);
+}
+
 static void limitesBotao(int indice, float *x0, float *y0,
                          float *x1, float *y1)
 {
     float centroY;
 
+    if (estadoJogo == ESTADO_VITORIA) {
+        float escala = escalaPainelVitoria();
+        *x0 = larguraJanela * 0.5f - 185.0f * escala;
+        *x1 = larguraJanela * 0.5f + 185.0f * escala;
+        *y0 = alturaJanela * 0.5f - 105.0f * escala;
+        *y1 = alturaJanela * 0.5f - 48.0f * escala;
+        return;
+    }
     if (estadoJogo == ESTADO_MORTE) {
         float largura = fminf(300.0f, fmaxf(1.0f, larguraJanela - 64.0f));
         float painelH = fminf(400.0f, fmaxf(1.0f, alturaJanela - 24.0f));
@@ -5411,14 +5446,13 @@ static void desenhaPainelObjetivo(void)
     escreve(GLUT_BITMAP_HELVETICA_12, x + 10.0f, topo - 17.0f, "Objetivos");
 
     for (i = 0; i < 3; i++) {
-        char contagem[8];
+        char contagem[32];
         int quantidade = progressoCombate[i];
         float itemX = vertical ? x + 10.0f : x + 10.0f + i * ((largura - 20.0f) / 3.0f);
         float itemY = vertical ? topo - 50.0f - i * 28.0f : topo - 54.0f;
         if (quantidade < 0) quantidade = 0;
-        if (quantidade > 3) quantidade = 3;
         desenhaIconeObjetivo(i, itemX, itemY, 22.0f);
-        if (quantidade == 3) glColor3f(0.40f, 0.94f, 0.46f);
+        if (quantidade >= 3) glColor3f(0.40f, 0.94f, 0.46f);
         else glColor3f(0.95f, 0.96f, 0.98f);
         snprintf(contagem, sizeof(contagem), "%d/3", quantidade);
         escreve(FONTE, itemX + 27.0f, itemY + 3.0f, contagem);
@@ -5489,8 +5523,8 @@ static void desenhaInformacoes(void)
 
 void movimentoInterface(int x, int y)
 {
-    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_MENU_PRINCIPAL ||
-        estadoJogo == ESTADO_PAUSADO ||
+    if (estadoJogo == ESTADO_MORTE || estadoJogo == ESTADO_VITORIA ||
+        estadoJogo == ESTADO_MENU_PRINCIPAL || estadoJogo == ESTADO_PAUSADO ||
         estadoJogo == ESTADO_INSTRUCOES) {
         int i;
         for (i = 0; i < numeroBotoesTela(); i++)
@@ -5499,6 +5533,10 @@ void movimentoInterface(int x, int y)
                 glutPostRedisplay();
                 return;
             }
+        if (estadoJogo == ESTADO_VITORIA && botaoSelecionado != -1) {
+            botaoSelecionado = -1;
+            glutPostRedisplay();
+        }
     }
 }
 
@@ -5525,11 +5563,43 @@ void desenhaInterface(void)
         return;
     }
     if (estadoJogo == ESTADO_VITORIA) {
-        glDisable(GL_TEXTURE_2D); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glColor4f(0.0f,0.0f,0.0f,0.72f); retangulo(0,0,larguraJanela,alturaJanela); glDisable(GL_BLEND);
-        glColor3f(1.0f,0.85f,0.45f);
-        desenhaTextoCentralizado(FONTE_TITULO, larguraJanela/2.0f, alturaJanela*0.62f, estadoJogo == ESTADO_MORTE ? "VOCE MORREU" : "VITORIA!");
-        desenhaTextoCentralizado(FONTE, larguraJanela/2.0f, alturaJanela*0.48f, estadoJogo == ESTADO_MORTE ? "ENTER: RENASCER" : "ENTER: CONTINUAR EXPLORANDO");
+        /* Painel em coordenadas próprias, reduzido proporcionalmente em janelas pequenas. */
+        float escala = escalaPainelVitoria();
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0.0f, 0.0f, 0.0f, 0.65f);
+        retangulo(0, 0, larguraJanela, alturaJanela);
+        glPushMatrix();
+        glTranslatef(larguraJanela * 0.5f, alturaJanela * 0.5f, 0.0f);
+        glScalef(escala, escala, 1.0f);
+        glColor4f(0.01f, 0.02f, 0.02f, 0.60f);
+        retangulo(-252, -151, 268, 139);
+        glColor4f(0.64f, 0.46f, 0.17f, 1.0f);
+        retangulo(-260, -145, 260, 145);
+        glColor4f(0.06f, 0.09f, 0.08f, 0.97f);
+        retangulo(-256, -141, 256, 141);
+        glColor4f(0.16f, 0.21f, 0.15f, 1.0f);
+        retangulo(-246, -131, 246, 131);
+        glColor4f(0.07f, 0.10f, 0.09f, 1.0f);
+        retangulo(-243, -128, 243, 128);
+        glColor3f(0.73f, 0.57f, 0.25f);
+        retangulo(-170, 83, -42, 85); retangulo(42, 83, 170, 85);
+        retangulo(-4, 79, 4, 87); retangulo(-2, 75, 2, 91);
+        glColor3f(1.0f, 0.86f, 0.42f);
+        desenhaTextoCentralizado(FONTE_TITULO, 0, 37, "VITÓRIA!");
+        glColor3f(0.88f, 0.89f, 0.79f);
+        desenhaTextoCentralizado(FONTE, 0, 4, "Objetivo concluído!");
+        desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_12, 0, -18, "Sua aventura continua.");
+        glColor4f(botaoSelecionado == 0 ? 0.10f : 0.06f,
+                  botaoSelecionado == 0 ? 0.65f : 0.18f,
+                  botaoSelecionado == 0 ? 0.95f : 0.25f, 0.95f);
+        retangulo(-185, -105, 185, -48);
+        glColor3f(1.0f, 1.0f, 1.0f);
+        desenhaTextoCentralizado(FONTE, 0, -73, "CONTINUAR EXPLORANDO");
+        glColor3f(0.79f, 0.80f, 0.69f);
+        desenhaTextoCentralizado(GLUT_BITMAP_HELVETICA_12, 0, -92, "ENTER ou ESPAÇO");
+        glPopMatrix();
+        glDisable(GL_BLEND);
         return;
     }
     if (estadoJogo == ESTADO_JOGANDO) {

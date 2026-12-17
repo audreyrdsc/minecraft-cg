@@ -33,6 +33,7 @@ static EfeitoAudio efeitos[] = {
     {"sndGlass", "assets/audio/glass-break.wav"},
     {"sndWater", "assets/audio/water-splash.wav"},
     {"sndZombie", "assets/audio/zombie.wav"},
+    {"sndVictory", "assets/audio/victory.wav"},
     {"sndZombieHit", "assets/audio/zombie-hit.wav"},
     {"sndZombieDeath", "assets/audio/zombie-death.wav"},
     {"sndHorse", "assets/audio/horse-armor.wav"},
@@ -64,6 +65,8 @@ static ma_sound musica, musicaDia, aguaAmbiente;
 static int musicaDiaDisponivel, musicaDiaTocando, aguaAmbienteDisponivel, aguaAmbienteTocando;
 static int motorDisponivel, musicaNoiteDisponivel, musicaNoiteTocando;
 static int limpezaRegistrada;
+static int vitoriaAtiva;
+static float volumeDiaAntesVitoria, volumeNoiteAntesVitoria;
 static float tempoProximoPasso;
 static int estavaNaAgua, latidosPendentes, latidoDisponivel, latidoTocando;
 static int indiceGalope = -1, fogoZumbiTocando;
@@ -123,6 +126,7 @@ static void encerraAudio(void)
     musicaDiaDisponivel = musicaDiaTocando = aguaAmbienteDisponivel = aguaAmbienteTocando = 0;
     ma_engine_uninit(&motor);
     motorDisponivel = 0;
+    vitoriaAtiva = 0;
 }
 
 static ma_sound *tocaEfeito(EfeitoAudio *efeito)
@@ -299,6 +303,30 @@ void audioAtualizaNoite(float tempoMundo, float duracaoDia)
         if (!musicaDiaTocando) musicaDiaTocando = ma_sound_start(&musicaDia) == MA_SUCCESS;
     }
 }
+void audioIniciaVitoria(void)
+{
+    if (!motorDisponivel || vitoriaAtiva) return;
+    vitoriaAtiva = 1;
+    if (musicaDiaDisponivel) {
+        volumeDiaAntesVitoria = ma_sound_get_volume(&musicaDia);
+        ma_sound_set_volume(&musicaDia, 0.0f);
+    }
+    if (musicaNoiteDisponivel) {
+        volumeNoiteAntesVitoria = ma_sound_get_volume(&musica);
+        ma_sound_set_volume(&musica, 0.0f);
+    }
+    tocaSom("sndVictory");
+}
+
+void audioTerminaVitoria(void)
+{
+    if (!motorDisponivel || !vitoriaAtiva) return;
+    paraEfeito("sndVictory");
+    if (musicaDiaDisponivel) ma_sound_set_volume(&musicaDia, volumeDiaAntesVitoria);
+    if (musicaNoiteDisponivel) ma_sound_set_volume(&musica, volumeNoiteAntesVitoria);
+    vitoriaAtiva = 0;
+}
+
 void audioSpawnZumbi(void) { tocaSom("sndZombie"); }
 void audioMontaria(void) { tocaSom("sndHorse"); }
 void audioCavaloProximo(void) { tocaSom("sndHorseAngry"); }
